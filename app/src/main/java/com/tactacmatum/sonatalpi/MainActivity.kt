@@ -148,7 +148,7 @@ class MainActivity:Activity(){
         val current=st.odo()
         val lastOdo=st.serviceRows().mapNotNull{it.optDouble("odo").takeIf{v->v.isFinite()&&v>=0}}.maxOrNull()
         if(current!=null&&lastOdo!=null&&current<lastOdo)label("Увага: поточний пробіг менший за пробіг в історії ТО. Уточніть одометр; залишок км для таких записів не розраховується.",14f)
-        label("Орієнтовний план YF 2.0 LPI. Мастило — режим важких умов. Огляди не означають обов’язкової заміни.",13f)
+        label("Орієнтовний план YF 2.0 LPI. Мастило та масляний фільтр — 10 000 км або 12 місяців. Огляди не означають обов’язкової заміни.",13f)
         for(e in entries){
             val card=panel()
             val urgency=e.urgency(current)
