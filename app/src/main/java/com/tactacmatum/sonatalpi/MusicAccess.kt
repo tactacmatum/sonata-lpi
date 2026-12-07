@@ -51,7 +51,7 @@ class MusicAccess:NotificationListenerService(){
         }.getOrDefault(false)
         fun connected()=bound
         fun reconnect(c:Context){
-            if(allowed(c)&&!bound)runCatching{requestRebind(ComponentName(c,MusicAccess::class.java))}
+            if(allowed(c)&&!bound)runCatching{NotificationListenerService.requestRebind(ComponentName(c,MusicAccess::class.java))}
         }
         fun controller(c:Context):MediaController?{
             if(!allowed(c))return null
