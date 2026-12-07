@@ -5,7 +5,7 @@ import org.json.JSONArray
 
 object Backup {
     private val journals=setOf("service","fills","trips","dtc_history","dtc_events")
-    private val numbers=setOf("odo","capacity","avg","fuel")
+    private val numbers=setOf("odo","capacity","avg","fuel","estimatedAvg","lpgFactor")
     private val strings=setOf("transport","mac","host","port","avgSource","drive_destination")
     private val flags=setOf("trustRate","trustLevel")
     fun export(st:Store):JSONObject = synchronized(Store.lock){
@@ -36,7 +36,7 @@ object Backup {
         }
         for(k in numbers)if(src.has(k)){
             val n=src.get(k).toString().toDoubleOrNull()?:throw IllegalArgumentException("Некоректне число "+k)
-            require(n.isFinite()&&n>=0&&(k!="capacity"||n in 1.0..85.0)&&(k!="avg"||n>0)&&(k!="fuel"||n<=85))
+            require(n.isFinite()&&n>=0&&(k!="capacity"||n in 1.0..85.0)&&(k!="avg"||n>0)&&(k!="fuel"||n<=85)&&(k!="lpgFactor"||n in .3..3.0))
             result.put(k,n.toString())
         }
         for(k in strings)if(src.has(k)){
