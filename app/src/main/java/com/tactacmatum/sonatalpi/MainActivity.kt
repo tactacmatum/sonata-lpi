@@ -143,8 +143,26 @@ class MainActivity:Activity(){
         button("Додати виконане ТО"){serviceEditor()}
         button("Експорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-to-"+LocalDate.now()+".json"),61)}
         button("Імпорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),62)}
+        val allEntries=ServicePlan.build(st.serviceRows())
+        label("Остання заміна мастила та фільтрів",19f)
+        val lastChanges=panel()
+        val changeIds=listOf("oil","air","cabin","lpgfilter")
+        for(id in changeIds){
+            val entry=allEntries.firstOrNull{it.rule?.id==id}?:continue
+            val last=entry.last
+            val date=last?.optString("date")?.let{raw->
+                runCatching{LocalDate.parse(raw).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))}.getOrDefault(raw)
+            }
+            val odo=last?.optDouble("odo")?.takeIf{it.isFinite()&&it>=0}
+            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(7),0,dp(7))}
+            item.addView(textView(entry.title,15f,ink(R.color.sonata_text),true))
+            item.addView(textView(if(last==null)"Дата — · Пробіг —" else (date?:"—")+" · "+fmt(odo,0)+" км",16f,ink(if(last==null)R.color.sonata_muted else R.color.sonata_green)))
+            item.setOnClickListener{serviceEditor(entry.rule)}
+            lastChanges.addView(item)
+        }
+        addPanel(lastChanges)
         label("План наступного ТО",21f)
-        val entries=ServicePlan.build(st.serviceRows()).sortedWith(compareBy<ServicePlan.Entry>{it.urgency(st.odo())}.thenBy{it.kmLeft(st.odo())?:Double.MAX_VALUE}.thenBy{it.daysLeft()?:Long.MAX_VALUE})
+        val entries=allEntries.sortedWith(compareBy<ServicePlan.Entry>{it.urgency(st.odo())}.thenBy{it.kmLeft(st.odo())?:Double.MAX_VALUE}.thenBy{it.daysLeft()?:Long.MAX_VALUE})
         val current=st.odo()
         val lastOdo=st.serviceRows().mapNotNull{it.optDouble("odo").takeIf{v->v.isFinite()&&v>=0}}.maxOrNull()
         if(current!=null&&lastOdo!=null&&current<lastOdo)label("Увага: поточний пробіг менший за пробіг в історії ТО. Уточніть одометр; залишок км для таких записів не розраховується.",14f)
@@ -160,7 +178,9 @@ class MainActivity:Activity(){
             card.addView(textView((if(e.custom)"Власний інтервал: " else "Орієнтир: ")+interval,13f,ink(R.color.sonata_muted)))
             val last=e.last
             if(last!=null){
-                card.addView(textView("Останній запис: "+last.optString("date")+" · "+fmt(last.optDouble("odo"),0)+" км",13f,ink(R.color.sonata_muted)))
+                val lastDate=runCatching{LocalDate.parse(last.optString("date")).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))}.getOrDefault(last.optString("date"))
+                val lastLabel=if(e.rule?.inspection==true)"Останній огляд" else if(e.rule?.id in listOf("oil","air","cabin","lpgfilter","plugs","coolant","brakefluid"))"Остання заміна" else "Останнє ТО"
+                card.addView(textView(lastLabel+": "+lastDate+" · "+fmt(last.optDouble("odo"),0)+" км",14f,ink(R.color.sonata_muted)))
                 val due=listOfNotNull(e.nextKm()?.let{"до "+fmt(it,0)+" км"},e.nextDate()?.let{"до "+it.toString()}).joinToString(" або ")
                 val left=listOfNotNull(e.kmLeft(current)?.let{if(it<0)"прострочено "+fmt(-it,0)+" км" else "залишилось "+fmt(it,0)+" км"},e.daysLeft()?.let{if(it<0)"прострочено "+(-it)+" дн." else "залишилось "+it+" дн."}).joinToString(" · ")
                 card.addView(textView(due,16f,color,true))
