@@ -128,11 +128,13 @@ class MainActivity:Activity(){
     }
     private fun chooseBt(){
         if(!btPermission())return
+        if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)return
         try{
             val devices=getSystemService(BluetoothManager::class.java).adapter?.bondedDevices?.toList()?:emptyList()
             if(devices.isEmpty()){toast("Спочатку спарте ELM327 у налаштуваннях Bluetooth");return}
             AlertDialog.Builder(this).setTitle("Спарені адаптери").setItems(devices.map{(it.name?:"Bluetooth")+" · "+it.address}.toTypedArray()){_,i->st.put("mac",devices[i].address);st.put("transport","bt");refresh()}.show()
-        }catch(e:Exception){toast(e.message?:"Bluetooth недоступний")}
+        }catch(e:SecurityException){toast("Надайте дозвіл Bluetooth у налаштуваннях")}
+        catch(e:Exception){toast(e.message?:"Bluetooth недоступний")}
     }
     private fun connect(){
         if(st.s("transport","bt")=="bt"){if(!btPermission())return;if(st.s("mac").isEmpty()){chooseBt();return}}

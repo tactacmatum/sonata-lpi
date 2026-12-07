@@ -10,6 +10,9 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import android.app.Notification
 import android.app.NotificationManager
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
 
 class SonataWidget:AppWidgetProvider(){
     override fun onUpdate(c:Context,m:AppWidgetManager,ids:IntArray){refresh(c)}
@@ -37,7 +40,7 @@ class ReminderWorker(c:Context,p:WorkerParameters):Worker(c,p){
         if(due.isNotEmpty()){
             Store.channel(applicationContext)
             val text=due.joinToString("; "){it.optString("name")+": "+st.dueText(it)}
-            try{applicationContext.getSystemService(NotificationManager::class.java).notify(43,Notification.Builder(applicationContext,"maintenance").setSmallIcon(android.R.drawable.ic_menu_agenda).setContentTitle("Sonata LPI · Наближається ТО").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(Store.intent(applicationContext)).setAutoCancel(true).build())}catch(_:SecurityException){}
+            if(Build.VERSION.SDK_INT<33 || applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) try{applicationContext.getSystemService(NotificationManager::class.java).notify(43,Notification.Builder(applicationContext,"maintenance").setSmallIcon(android.R.drawable.ic_menu_agenda).setContentTitle("Sonata LPI · Наближається ТО").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(Store.intent(applicationContext)).setAutoCancel(true).build())}catch(_:SecurityException){}
         }
         SonataWidget.refresh(applicationContext);return Result.success()
     }

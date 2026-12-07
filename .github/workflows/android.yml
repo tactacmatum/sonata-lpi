@@ -30,6 +30,20 @@ jobs:
           test -x "$SDK/build-tools/35.0.0/aapt2"
       - name: Assemble APK
         run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Print lint diagnostics
+        if: always()
+        shell: bash
+        run: |
+          find app/build -name 'lint-results-debug.txt' -print -exec cat {} \; || true
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-lint-reports
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if-no-files-found: ignore
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

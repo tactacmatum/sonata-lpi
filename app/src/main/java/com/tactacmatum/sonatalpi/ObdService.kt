@@ -1,6 +1,9 @@
 package com.tactacmatum.sonatalpi
 
 import android.app.*
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.os.IBinder
@@ -84,12 +87,15 @@ class ObdService:Service() {
             socket.tcpNoDelay=true
             return Elm(socket.getInputStream(),socket.getOutputStream())
         }
+        if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED) throw SecurityException("Надайте дозвіл Bluetooth")
         val manager=getSystemService(BluetoothManager::class.java)
         val adapter=manager.adapter ?: throw IOException("Bluetooth недоступний")
         val addr=st.s("mac"); if(addr.isEmpty())throw IOException("Виберіть адаптер")
-        val socket=adapter.getRemoteDevice(addr).createRfcommSocketToServiceRecord(UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
-        link=socket;socket.connect()
-        return Elm(socket.inputStream,socket.outputStream)
+        try {
+            val socket=adapter.getRemoteDevice(addr).createRfcommSocketToServiceRecord(UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
+            link=socket;socket.connect()
+            return Elm(socket.inputStream,socket.outputStream)
+        } catch(e:SecurityException) { throw IOException("Дозвіл Bluetooth відкликано",e) }
     }
     private fun loop(){
         while(running) {
