@@ -244,20 +244,31 @@ class DriveActivity:Activity(),LocationListener{
         }else startGps()
     }
     private fun startGps(){
-        if(!hasLocation()||!locationEnabled())return
-        if(gpsStarted)return
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED&&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return
+        if(!locationEnabled()||gpsStarted)return
         val providers=mutableListOf<String>()
         if(hasFine()&&enabled(LocationManager.GPS_PROVIDER))providers.add(LocationManager.GPS_PROVIDER)
         if(enabled(LocationManager.NETWORK_PROVIDER))providers.add(LocationManager.NETWORK_PROVIDER)
         if(Build.VERSION.SDK_INT>=31&&enabled("fused"))providers.add("fused")
         for(provider in providers.distinct()){
-            runCatching{lm.requestLocationUpdates(provider,1000L,0f,this,Looper.getMainLooper());gpsStarted=true}
-            runCatching{lm.getLastKnownLocation(provider)}.getOrNull()?.takeIf{age(it) in 0L..30000L}?.let{onLocationChanged(it)}
-            if(Build.VERSION.SDK_INT>=30)runCatching{
-                lm.getCurrentLocation(provider,null,mainExecutor){l->if(alive&&gpsStarted&&l!=null)onLocationChanged(l)}
+            try{
+                lm.requestLocationUpdates(provider,1000L,0f,this,Looper.getMainLooper())
+                gpsStarted=true
+                lm.getLastKnownLocation(provider)?.takeIf{age(it) in 0L..30000L}?.let{onLocationChanged(it)}
+                if(Build.VERSION.SDK_INT>=30){
+                    lm.getCurrentLocation(provider,null,mainExecutor){l->if(alive&&gpsStarted&&l!=null)onLocationChanged(l)}
+                }
+            }catch(_:SecurityException){
+                // Permission may be revoked between check and request.
+            }catch(_:IllegalArgumentException){
+                // Provider may become unavailable while starting.
             }
         }
-        if(hasFine()&&enabled(LocationManager.GPS_PROVIDER)&&!gnssRegistered)gnssRegistered=runCatching{lm.registerGnssStatusCallback(gnss,handler)}.getOrDefault(false)
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED&&enabled(LocationManager.GPS_PROVIDER)&&!gnssRegistered){
+            try{gnssRegistered=lm.registerGnssStatusCallback(gnss,handler)}
+            catch(_:SecurityException){gnssRegistered=false}
+        }
     }
     override fun onLocationChanged(l:Location){
         @Suppress("DEPRECATION") val mock=l.isFromMockProvider
