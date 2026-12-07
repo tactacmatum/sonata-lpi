@@ -91,7 +91,7 @@ class MainActivity:Activity(){
     private fun metric(k:String,title:String,unit:String,action:()->Unit):LinearLayout=panel().apply{
         addView(textView(title,13f,ink(R.color.sonata_muted),true))
         addView(value(k),LinearLayout.LayoutParams(-1,dp(44)))
-        addView(textView(unit,12f,ink(R.color.sonata_muted)))
+        addView(textView(unit,12f,ink(R.color.sonata_muted)).also{homeValues[k+"Unit"]=it})
         isClickable=true;isFocusable=true;setOnClickListener{action()}
     }
     private fun pair(a:View,b:View){
@@ -125,8 +125,11 @@ class MainActivity:Activity(){
         fun set(k:String,v:Double?,d:Int=1){homeValues[k]?.text=fmt(v,d)}
         set("odo",st.odo(),0);set("range",st.range(),0);set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
         val speed=st.n("speed");val rate=st.n("rate")
-        set("instant",if(st.connected() && speed!=null && speed>0 && rate!=null)rate*100/speed else null)
-        if(!st.connected()||rate==null)homeValues["instant"]?.text="—" else if(speed!=null&&speed==0.0)homeValues["instant"]?.text="—"
+        val hourly=speed!=null&&speed<3.0
+        set("instant",if(st.connected()&&speed!=null&&rate!=null)if(hourly)rate else rate*100/speed else null,if(hourly)2 else 1)
+        homeValues["instantUnit"]?.text=(if(hourly)"л/год" else "л/100 км")+(if(st.s("rateSource")=="map")" · оцінка" else "")
+        homeValues["avgUnit"]?.text="л/100 км · "+st.averageSource()
+        homeValues["fuelUnit"]?.text="л · розрахунок"
         val percent=st.fuel()?.let{100*it/st.cap()};val gasColor=when{percent==null->ink(R.color.sonata_muted);percent<10->ink(R.color.sonata_red);percent<25->ink(R.color.sonata_amber);else->ink(R.color.sonata_green)}
         fuelBar?.progress=(percent?:0.0).toInt();fuelBar?.progressTintList=ColorStateList.valueOf(gasColor)
         homeValues["status"]?.apply{text=if(st.connected())"● OBD2 підключено" else "○ OBD2 офлайн · останні дані";setTextColor(if(st.connected())ink(R.color.sonata_green) else ink(R.color.sonata_muted))}
@@ -270,6 +273,8 @@ class MainActivity:Activity(){
             }
         }
         label(if(st.measuredAverage()!=null)"Середня витрата: за завершеними циклами повних заправок" else "Для фактичної середньої витрати потрібні дві повні заправки з пробігом. Часткові між ними враховуються.",14f)
+        label("Середня за поїздку (оцінка OBD2): "+fmt(st.tripAverage())+" л/100 км")
+        button("Коефіцієнт калібрування LPG"){edit("Коефіцієнт MAP",listOf("Коефіцієнт (0,3–3,0)" to st.lpgFactor().toString())){v->val f=num(v[0]);if(f==null||f !in .3..3.0)false else{st.number("lpgFactor",f);true}}}
         button("Журнал заправок"){fillJournal()}
         label("Поїздки",19f)
         history("trips"){o->"${o.optString("date").replace('T',' ').take(16)} · ${fmt(o.optDouble("km"))} км · ${fmt(o.optDouble("fuel"))} л"}
@@ -345,7 +350,7 @@ class MainActivity:Activity(){
             val codes=st.currentCodes(mode)
             Dtc.name(mode)+" · "+mode+": "+if(!st.dtcValid(mode))"немає підтвердженої відповіді" else if(codes.isEmpty())"кодів немає" else codes.joinToString("\n","\n"){it+" — "+Dtc.explain(it)}
         }
-        return "${st.status()}\n\n$result\n\nШвидкість: ${fmt(st.n("speed"),0)} км/год\nОберти: ${fmt(st.n("rpm"),0)} об/хв\nТемпература: ${fmt(st.n("temp"),0)} °C\nНапруга: ${fmt(st.n("volts"))} В\nРівень PID 012F: ${fmt(st.n("rawLevel"))}%\nПаливна витрата PID 015E: ${fmt(st.n("rawRate"))} л/год\n\n${if(st.connected())"Поточне опитування" else "Останні отримані дані"}\n\n${st.s("dtc_clear_result")}"
+        return "${st.status()}\n\n$result\n\nШвидкість: ${fmt(st.n("speed"),0)} км/год\nОберти: ${fmt(st.n("rpm"),0)} об/хв\nТемпература: ${fmt(st.n("temp"),0)} °C\nНапруга: ${fmt(st.n("volts"))} В\nРівень PID 012F: ${fmt(st.n("rawLevel"))}%\nПаливна витрата PID 015E: ${fmt(st.n("rawRate"))} л/год\nMAP: ${fmt(st.n("mapKpa"))} кПа · IAT: ${fmt(st.n("iatC"))} °C\nВитрата LPG: ${fmt(st.n("rate"),2)} л/год · ${st.s("rateSource","—")}\n\n${if(st.connected())"Поточне опитування" else "Останні отримані дані"}\n\n${st.s("dtc_clear_result")}"
     }
     private fun dtcDate(ms:Long):String=if(ms<=0)"—" else java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
     private fun dtcJournal(){
@@ -387,7 +392,7 @@ class MainActivity:Activity(){
             }.show()
     }
     private fun pidReport(){
-        val ids=listOf("00","20","40","60","0D","10","03","44","51","2F","5E")
+        val ids=listOf("00","20","40","60","0B","0C","0D","0F","10","03","44","51","2F","5E")
         val report="Sonata YF 2.0 LPI · діагностика PID\nПротокол: "+st.s("pid_protocol","—")+"\n"+ids.joinToString("\n"){id->"01"+id+": "+st.s("pid_01"+id+"_reply","ще не опитано").replace('\r',' ').replace('\n',' ')}
         AlertDialog.Builder(this).setTitle("Відповіді ELM327").setMessage(report)
             .setNeutralButton("Копіювати"){_,_->getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("LPG PID",report));toast("Звіт скопійовано")}
@@ -442,7 +447,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт усіх даних"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт усіх даних"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha11 · Дані локальні")
+        label("Версія 1.0.0-alpha12 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
