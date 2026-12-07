@@ -48,9 +48,9 @@ class MainActivity:Activity(){
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(4),0,dp(12))}
         scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;background=shape(ink(R.color.sonata_card),18);setPadding(dp(2),dp(5),dp(2),dp(5))}
-        val icons=listOf(R.drawable.nav_car,R.drawable.nav_service,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_settings)
-        listOf("Авто","ТО","Газ","OBD2","Опції").forEachIndexed{i,s->
-            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(5),0,dp(5));setOnClickListener{show(i)}}
+        val icons=listOf(R.drawable.nav_car,R.drawable.nav_service,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_settings,R.drawable.nav_map)
+        listOf("Авто","ТО","Газ","OBD2","Опції","Карта").forEachIndexed{i,s->
+            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(5),0,dp(5));setOnClickListener{if(i==5)startActivity(Intent(this@MainActivity,DriveActivity::class.java)) else show(i)}}
             val tint=if(page==i)ink(R.color.sonata_green) else ink(R.color.sonata_muted)
             item.addView(ImageView(this).apply{setImageResource(icons[i]);imageTintList=ColorStateList.valueOf(tint);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(23),dp(23)))
             item.addView(textView(s,12f,tint,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(4),0,0)})
@@ -272,7 +272,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha04 · Дані локальні")
+        label("Версія 1.0.0-alpha05 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){

@@ -9,3 +9,6 @@ BLE, розширені Hyundai LPI PID, автоматичний запуск �
 JDK 17, Gradle 8.9, Android SDK 35. `gradle :app:assembleDebug`. GitHub Actions публікує APK як artifact. Підпис debug не призначений для стабільних оновлень між незалежними CI-збірками.
 
 Launcher logo: Hyundai mark from [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/hyundai.svg), used to identify the vehicle brand. Unofficial app, not affiliated with Hyundai.
+
+## Alpha05 — GPS та медіа
+Запис GPS у foreground service після ручного запуску, локальні JSONL треки та GPX. При слабкому GPS є розрив треку; окремо оцінюється пройдена відстань за доступною швидкістю OBD2. Це не координатна інерційна навігація і не захист від підміни GPS. Офлайн-карти/пошук/маршрути надає окремо встановлений OsmAnd; Waze відкривається за адресою, без доступу до його внутрішніх даних. YouTube Music через дозволений Android MediaSession, без читання тексту сповіщень. Скидання DTC лише вручну. 
