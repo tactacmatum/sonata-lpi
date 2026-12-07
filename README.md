@@ -7,3 +7,5 @@ BLE, розширені Hyundai LPI PID, автоматичний запуск �
 
 ## Збірка
 JDK 17, Gradle 8.9, Android SDK 35. `gradle :app:assembleDebug`. GitHub Actions публікує APK як artifact. Підпис debug не призначений для стабільних оновлень між незалежними CI-збірками.
+
+Launcher logo: Hyundai mark from [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/hyundai.svg), used to identify the vehicle brand. Unofficial app, not affiliated with Hyundai.
