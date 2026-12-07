@@ -34,7 +34,7 @@ class MainActivity:Activity(){
     private val tick=object:Runnable{override fun run(){if(tab==0)updateHome() else if(tab==3)live?.text=diagnostic();handler.postDelayed(this,1500)}}
     private fun dp(x:Int)=(x*resources.displayMetrics.density).toInt()
     override fun onCreate(b:Bundle?){
-        super.onCreate(b);window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);st=Store(this);Store.channel(this)
+        super.onCreate(b);window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);st=Store(this);st.refreshAverage();Store.channel(this)
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("maintenance",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<ReminderWorker>(12,TimeUnit.HOURS).build())
         show(0)
@@ -442,7 +442,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт усіх даних"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт усіх даних"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha10 · Дані локальні")
+        label("Версія 1.0.0-alpha11 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
