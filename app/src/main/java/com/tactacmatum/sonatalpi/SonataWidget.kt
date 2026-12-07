@@ -31,12 +31,15 @@ class SonataWidget:AppWidgetProvider(){
                 val width=opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,300).takeIf{it>0}?:300
                 val scale=c.resources.displayMetrics.scaledDensity/c.resources.displayMetrics.density
                 val h=height/scale
-                val compact=h<78
-                val tiny=h<60
-                val showUnits=!compact
-                val showHeader=!tiny
-                val showFooter=!tiny
-                val numSize=minOf(if(h>=94)36f else if(h>=82)32f else if(h>=68)29f else if(h>=60)25f else 24f,(width/4f-5f)/2.6f/scale).coerceAtLeast(17f)
+                val showUnits=h>=100
+                val showHeader=h>=82
+                val showFooter=h>=67
+                val compact=!showUnits
+                val values=listOf(Store.fmt(st.range(),0),Store.fmt(fuel,1),Store.fmt(st.avg(),1),Store.fmt(due,0))
+                val paint=android.graphics.Paint().apply{typeface=android.graphics.Typeface.create("sans-serif-condensed",android.graphics.Typeface.BOLD);textSize=100f}
+                val longest=values.maxOf{paint.measureText(it)}.coerceAtLeast(100f)/100f
+                val spare=h-8f-12f-(if(showUnits)12f else 0f)-(if(showHeader)13f else 0f)-(if(showFooter)13f else 0f)-6f
+                val numSize=minOf(38f,spare/1.12f,((width-16f)/4f-3f)/longest/scale).coerceAtLeast(17f)
                 val rv=RemoteViews(c.packageName,R.layout.widget)
                 fun size(view:Int,n:Float){rv.setTextViewTextSize(view,android.util.TypedValue.COMPLEX_UNIT_SP,n)}
                 val columns=listOf(Triple(R.id.w_range,R.id.l_range,R.id.u_range),Triple(R.id.w_fuel,R.id.l_fuel,R.id.u_fuel),Triple(R.id.w_avg,R.id.l_avg,R.id.u_avg),Triple(R.id.w_due,R.id.l_due,R.id.u_due))
