@@ -126,6 +126,7 @@ class MainActivity:Activity(){
         set("odo",st.odo(),0);set("range",st.range(),0);set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
         val speed=st.n("speed");val rate=st.n("rate")
         set("instant",if(st.connected() && speed!=null && speed>0 && rate!=null)rate*100/speed else null)
+        if(!st.connected()||rate==null)homeValues["instant"]?.text="—" else if(speed!=null&&speed==0.0)homeValues["instant"]?.text="—"
         val percent=st.fuel()?.let{100*it/st.cap()};val gasColor=when{percent==null->ink(R.color.sonata_muted);percent<10->ink(R.color.sonata_red);percent<25->ink(R.color.sonata_amber);else->ink(R.color.sonata_green)}
         fuelBar?.progress=(percent?:0.0).toInt();fuelBar?.progressTintList=ColorStateList.valueOf(gasColor)
         homeValues["status"]?.apply{text=if(st.connected())"● OBD2 підключено" else "○ OBD2 офлайн · останні дані";setTextColor(if(st.connected())ink(R.color.sonata_green) else ink(R.color.sonata_muted))}
@@ -141,8 +142,6 @@ class MainActivity:Activity(){
         label("Сервісна книжка",23f)
         label("Нагадування за пробігом та датою. Інтервали встановлюються за регламентом вашого автомобіля.")
         button("Додати виконане ТО"){serviceEditor()}
-        button("Експорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-to-"+LocalDate.now()+".json"),61)}
-        button("Імпорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),62)}
         val allEntries=ServicePlan.build(st.serviceRows())
         label("Остання заміна мастила та фільтрів",19f)
         val lastChanges=panel()
@@ -267,9 +266,10 @@ class MainActivity:Activity(){
         button("Додати заправку"){addFill()}
         button("Калібрувати залишок і витрату"){
             edit("Розрахункові параметри",listOf("Залишок газу, л" to (st.fuel()?.toString()?:""),"Середня витрата, л/100 км" to (st.avg()?.toString()?:""))){v->
-                val f=num(v[0]);val a=num(v[1]);if(f==null||f>st.cap()||a==null||a<=0)false else{st.number("fuel",f);st.number("avg",a);true}
+                val f=num(v[0]);val a=num(v[1]);if(f==null||f>st.cap()||a==null||a<=0)false else{st.number("fuel",f);st.number("avg",a);st.put("avgSource","manual");st.refreshAverage();true}
             }
         }
+        label(if(st.measuredAverage()!=null)"Середня витрата: за завершеними циклами повних заправок" else "Для фактичної середньої витрати потрібні дві повні заправки з пробігом. Часткові між ними враховуються.",14f)
         button("Журнал заправок"){fillJournal()}
         label("Поїздки",19f)
         history("trips"){o->"${o.optString("date").replace('T',' ').take(16)} · ${fmt(o.optDouble("km"))} км · ${fmt(o.optDouble("fuel"))} л"}
@@ -277,7 +277,7 @@ class MainActivity:Activity(){
     private fun addFill(){
         edit("Заправка",listOf("Літри" to "","Пробіг на одометрі, км" to (st.odo()?.let{fmt(it,0)}?:""),"Ціна грн/л" to "","Повна заправка? 1 = так, 0 = ні" to "0","АЗС (необов’язково)" to "","Примітка (необов’язково)" to "")){v->
             val l=num(v[0]);val od=num(v[1]);val price=num(v[2])
-            if(l==null||l<=0||l>85||price==null||price<=0||v[3] !in listOf("0","1")||(v[1].isNotBlank()&&od==null))false
+            if(l==null||l<=0||l>85||price==null||price<0||v[3] !in listOf("0","1")||od==null)false
             else{st.fill(l,price,v[3]=="1",v[4].trim(),v[5].trim(),od);true}
         }
     }
@@ -440,8 +440,8 @@ class MainActivity:Activity(){
         check("Використовувати PID 015E як витрату LPG після перевірки", "trustRate")
         label("Увімкніть ці параметри тільки після перевірки, що ЕБУ передає коректні дані саме LPG. Без них використовуються заправки та середня витрата.")
         button("Змінити пробіг"){odoDialog()}
-        button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
-        button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
+        button("Експорт усіх даних"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
+        button("Імпорт усіх даних"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
         label("Версія 1.0.0-alpha10 · Дані локальні")
     }
     @Deprecated("Activity result API")
@@ -461,14 +461,24 @@ class MainActivity:Activity(){
                 }?:throw java.io.IOException("Не відкрито файл")
                 importService(raw)
             } else if(request==51){
-                val json=JSONObject();st.p.all.forEach{(k,v)->if(k !in listOf("running","connected","scan","state"))json.put(k,v)}
-                contentResolver.openOutputStream(uri)?.use{it.write(json.toString(2).toByteArray(Charsets.UTF_8))}?:throw java.io.IOException("Не відкрито файл");toast("Копію збережено")
+                val json=Backup.export(st)
+                contentResolver.openOutputStream(uri)?.use{it.write(json.toString(2).toByteArray(Charsets.UTF_8))}?:throw java.io.IOException("Не відкрито файл")
+                toast("Усі дані експортовано")
             } else if(request==52){
-                if(st.b("running")){toast("Спочатку відключіть OBD2");return}
-                val raw=contentResolver.openInputStream(uri)?.use{it.bufferedReader().readText()}?:throw java.io.IOException("Не відкрито файл")
-                val json=JSONObject(raw);val e=st.p.edit().clear()
-                json.keys().forEach{k->if(k !in listOf("running","connected","scan","state"))when(val v=json.get(k)){is String->e.putString(k,v);is Boolean->e.putBoolean(k,v)}}
-                e.apply();refresh();toast("Копію імпортовано")
+                if(st.b("running")||TrackService.active){toast("Зупиніть OBD2 та запис маршруту перед імпортом");return}
+                val raw=contentResolver.openInputStream(uri)?.use{input->
+                    val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
+                    while(true){val n=input.read(buf);if(n<0)break;if(out.size()+n>20*1024*1024)throw java.io.IOException("Файл завеликий");out.write(buf,0,n)}
+                    out.toString("UTF-8")
+                }?:throw java.io.IOException("Не відкрито файл")
+                val json=Backup.decode(raw)
+                fun restore(replace:Boolean){
+                    if(st.b("running")||TrackService.active){toast("Зупиніть OBD2 та запис маршруту");return}
+                    Backup.restore(st,json,replace);refresh();toast("Дані імпортовано")
+                }
+                AlertDialog.Builder(this).setTitle("Імпорт усіх даних").setMessage("Об’єднати — зберегти наявні записи та налаштування. Замінити — перезаписати лише розділи, присутні у файлі.")
+                    .setNegativeButton("Скасувати",null).setPositiveButton("Об’єднати"){_,_->restore(false)}
+                    .setNeutralButton("Замінити"){_,_->AlertDialog.Builder(this).setTitle("Замінити наявні дані?").setNegativeButton("Ні",null).setPositiveButton("Так"){_,_->restore(true)}.show()}.show()
             }
         }catch(ex:Exception){toast("Помилка: "+ex.message)}
     }
