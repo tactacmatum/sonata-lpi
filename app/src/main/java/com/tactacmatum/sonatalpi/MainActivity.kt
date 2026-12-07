@@ -155,8 +155,8 @@ class MainActivity:Activity(){
         label("Газ та поїздки",23f)
         label("Балон 85 л · розрахункова місткість ${fmt(st.cap(),0)} л\nЗалишок ${fmt(st.fuel())} л · запас ${fmt(st.range(),0)} км\nСередня ${fmt(st.avg())} л/100 км")
         button("Додати заправку"){
-            edit("Заправка",listOf("Літри" to "","Ціна грн/л" to "","Повна заправка? 1 = так, 0 = ні" to "0")){v->
-                val l=num(v[0]);val p=num(v[1]);if(l==null||l<=0||l>85||p==null||v[2] !in listOf("0","1"))false else{st.fill(l,p,v[2]=="1");true}
+            edit("Заправка",listOf("Літри" to "","Ціна грн/л" to "","Повна заправка? 1 = так, 0 = ні" to "0","АЗС (необов’язково)" to "","Примітка (необов’язково)" to "")){v->
+                val l=num(v[0]);val p=num(v[1]);if(l==null||l<=0||l>85||p==null||p<=0||v[2] !in listOf("0","1"))false else{st.fill(l,p,v[2]=="1",v[3].trim(),v[4].trim());true}
             }
         }
         button("Калібрувати залишок і витрату"){
@@ -164,10 +164,41 @@ class MainActivity:Activity(){
                 val f=num(v[0]);val a=num(v[1]);if(f==null||f>st.cap()||a==null||a<=0)false else{st.number("fuel",f);st.number("avg",a);true}
             }
         }
-        label("Заправки",19f)
-        history("fills"){o->"${o.optString("date")} · ${fmt(o.optDouble("litres"))} л · ${fmt(o.optDouble("litres")*o.optDouble("price"),0)} грн"+if(o.optBoolean("full"))" · повна" else ""}
+        button("Журнал заправок"){fillJournal()}
         label("Поїздки",19f)
         history("trips"){o->"${o.optString("date").replace('T',' ').take(16)} · ${fmt(o.optDouble("km"))} км · ${fmt(o.optDouble("fuel"))} л"}
+    }
+    private fun fillJournal(){
+        tab=6;live=null;body.removeAllViews()
+        label("Журнал заправок",25f)
+        button("Назад до газу"){show(2)}
+        val a=st.rows("fills")
+        var litres=0.0;var cost=0.0;var monthLitres=0.0;var monthCost=0.0
+        val month=java.time.YearMonth.now().toString()
+        for(i in 0 until a.length()){
+            val o=a.optJSONObject(i)?:continue
+            val l=o.optDouble("litres",0.0);val sum=l*o.optDouble("price",0.0)
+            litres+=l;cost+=sum
+            if(o.optString("date").startsWith(month)){monthLitres+=l;monthCost+=sum}
+        }
+        label("Цього місяця: ${fmt(monthLitres)} л · ${fmt(monthCost,2)} грн")
+        label("Усього: ${a.length()} заправок · ${fmt(litres)} л · ${fmt(cost,2)} грн")
+        if(litres>0)label("Середня ціна: ${fmt(cost/litres,2)} грн/л")
+        if(a.length()==0)label("Поки немає заправок")
+        for(i in a.length()-1 downTo 0){
+            val o=a.optJSONObject(i)?:continue
+            val c=panel()
+            val date=runCatching{java.time.LocalDate.parse(o.optString("date")).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))}.getOrDefault(o.optString("date"))
+            c.addView(textView(date+" · "+o.optString("station").ifBlank{"АЗС не вказано"},17f,ink(R.color.sonata_text),true))
+            val l=o.optDouble("litres");val price=o.optDouble("price")
+            c.addView(textView("${fmt(l)} л     ${fmt(l*price,2)} грн",23f,ink(R.color.sonata_green),true))
+            c.addView(textView("${fmt(price,2)} грн/л · "+if(o.optBoolean("full"))"Повна заправка" else "Часткова заправка",14f,ink(R.color.sonata_muted)))
+            if(o.has("odo"))c.addView(textView("Пробіг: ${fmt(o.optDouble("odo"),0)} км",14f,ink(R.color.sonata_muted)))
+            if(o.optString("note").isNotBlank())c.addView(textView(o.optString("note"),14f,ink(R.color.sonata_text)))
+            c.setOnLongClickListener{
+                AlertDialog.Builder(this).setMessage("Видалити запис? Розрахунковий залишок газу автоматично не зміниться.").setNegativeButton("Ні",null).setPositiveButton("Так"){_,_->st.delete("fills",i);fillJournal()}.show();true
+            }
+        }
     }
     private fun history(key:String,format:(JSONObject)->String){
         val a=st.rows(key);if(a.length()==0)label("Немає записів")
