@@ -42,7 +42,7 @@ object Backup {
         for(k in strings)if(src.has(k)){
             val v=src.getString(k);require(v.length<=2048)
             if(k=="transport")require(v in listOf("bt","wifi"))
-            if(k=="port")require(v.toIntOrNull() in 1..65535)
+            if(k=="port")require(v.toIntOrNull()?.let{it in 1..65535}==true)
             result.put(k,v)
         }
         for(k in flags)if(src.has(k))result.put(k,src.getBoolean(k))
