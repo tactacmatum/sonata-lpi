@@ -23,6 +23,8 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
@@ -42,6 +44,18 @@ class DriveActivity:Activity(),LocationListener{
     private lateinit var progress:ProgressBar
     private lateinit var map:MapView
     private lateinit var marker:Marker
+    private lateinit var signText:TextView
+    private val navValues=mutableListOf<TextView>()
+    private lateinit var navHint:TextView
+    private var destinationPoint:OnlineNav.Place?=null
+    private var destinationMarker:Marker?=null
+    private var routeLine:Polyline?=null
+    private var activeRoute:OnlineNav.Route?=null
+    private var navBusy=false
+    private var navRevision=0
+    private var limitPoint:GeoPoint?=null
+    private var limitTime=0L
+    private var limitBusy=false
     private lateinit var lm:LocationManager
     private var fix:Location?=null
     private var satelliteCount=0
@@ -123,9 +137,9 @@ class DriveActivity:Activity(),LocationListener{
         else content.addView(left,LinearLayout.LayoutParams(-1,-1))
         val gauges=row();val sp=metric("км/год · OBD2");speed=sp.second;slot(gauges,sp.first)
         val sign=FrameLayout(this)
-        val signText=txt("—",28f,true,Color.rgb(28,28,28)).apply{
+        signText=txt("—",28f,true,Color.rgb(28,28,28)).apply{
             background=GradientDrawable().apply{setColor(Color.WHITE);shape=GradientDrawable.OVAL;setStroke(dp(5),Color.rgb(218,55,59))}
-            contentDescription="Обмеження швидкості: даних немає"
+            contentDescription="Перевірити обмеження швидкості за картою";setOnClickListener{lookupLimit()}
         }
         sign.addView(signText,FrameLayout.LayoutParams(dp(62),dp(62),Gravity.CENTER));slot(gauges,sign)
         val rg=metric("Запас ходу, км");range=rg.second;slot(gauges,rg.first);line(left,gauges,if(land)70 else 88)
@@ -142,6 +156,10 @@ class DriveActivity:Activity(),LocationListener{
         frame.addView(map,FrameLayout.LayoutParams(-1,-1))
         marker=Marker(map).apply{setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_CENTER);title="Поточне місцеположення";setIcon(arrowIcon());setVisible(false)}
         map.overlays.add(marker)
+        map.overlays.add(0,MapEventsOverlay(object:MapEventsReceiver{
+            override fun singleTapConfirmedHelper(p:GeoPoint):Boolean=false
+            override fun longPressHelper(p:GeoPoint):Boolean{confirmDestination(OnlineNav.Place("Точка на карті",p));return true}
+        }))
         summary=txt("Очікування GPS",13f,true).apply{setPadding(dp(10),dp(8),dp(10),dp(8));background=bg(getColor(R.color.sonata_card),10);setOnClickListener{if(hasLocation()&&!hasFine())requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),93)else requestGps()}}
         frame.addView(summary,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{setMargins(dp(8),dp(8),0,0)})
         val mapControls=col().apply{gravity=Gravity.END}
@@ -156,8 +174,9 @@ class DriveActivity:Activity(),LocationListener{
         frame.addView(txt("© OpenStreetMap contributors",10f,false,Color.WHITE).apply{setBackgroundColor(0xCC202020.toInt());setPadding(dp(4),dp(3),dp(4),dp(3));setOnClickListener{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.openstreetmap.org/copyright")))}},FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
         left.addView(frame,LinearLayout.LayoutParams(-1,0,1f))
         val navStats=row()
-        listOf("Прибуття","Залишилось","Час").forEach{val c=col();line(c,txt(it,12f,false,muted()),22);line(c,txt("—",21f,true),29);slot(navStats,c)}
-        line(right,navStats,56)
+        listOf("Прибуття","Залишилось","Час").forEach{val c=col();line(c,txt(it,12f,false,muted()),22);val value=txt("—",21f,true);navValues.add(value);line(c,value,29);slot(navStats,c)}
+        navHint=txt("Пошук адреси або довге натискання на карті",13f,false,muted()).apply{setOnClickListener{destination(false)}}
+        navHint.setOnClickListener{val dest=destinationPoint;if(dest!=null&&navHint.text.toString().startsWith("Поза маршрутом"))buildRoute(dest)else destination(false)};line(right,navHint,28);line(right,navStats,56)
         val media=col().apply{background=bg(getColor(R.color.sonata_card),14);setPadding(dp(9),dp(7),dp(9),dp(5))}
         val meta=row();val art=FrameLayout(this).apply{background=bg(Color.rgb(185,44,53),11);clipToOutline=true}
         art.addView(txt("♫",26f,true,Color.WHITE),FrameLayout.LayoutParams(-1,-1))
@@ -221,11 +240,93 @@ class DriveActivity:Activity(),LocationListener{
         }}.show()
     }
     private fun destination(waze:Boolean){
-        val e=EditText(this).apply{hint="Адреса або населений пункт";setSingleLine(true);setText(st.s("drive_destination"))}
-        fun get():String?{val q=e.text.toString().trim();if(q.isEmpty()){toast("Введіть адресу");return null};st.put("drive_destination",q);return q}
-        val d=AlertDialog.Builder(this).setTitle("Навігація").setView(e).setMessage("Покрокові маневри та час прибуття доступні у зовнішньому навігаторі.").setNegativeButton("Скасувати",null).setPositiveButton("Waze"){_,_->get()?.let{launchWaze(it)}}
-        if(!waze)d.setNeutralButton("OsmAnd"){_,_->get()?.let{openOsm("geo:0,0?q="+Uri.encode(it))}}
-        d.show()
+        if(waze&&destinationPoint!=null){val p=destinationPoint!!.point;val url="https://waze.com/ul?ll="+p.latitude+","+p.longitude+"&navigate=yes"
+            try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).setPackage("com.waze"))}catch(_:ActivityNotFoundException){startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))};return}
+        val e=EditText(this).apply{hint="Адреса, місто або назва місця";setSingleLine(true);setText(st.s("drive_destination"))}
+        val d=AlertDialog.Builder(this).setTitle("Навігація").setView(e)
+            .setMessage("Пошук Photon та маршрути OSRM використовують інтернет. Координати початку й кінця передаються сервісу маршрутизації. Довге натискання на карті вибирає точку.")
+            .setNegativeButton("Закрити",null).setPositiveButton(if(waze)"Waze" else "Знайти",null)
+        if(!waze)d.setNeutralButton(if(activeRoute!=null)"Скасувати маршрут" else "Вибрати на карті"){_,_->if(activeRoute!=null)clearRoute()else toast("Натисніть і утримуйте точку на карті")}
+        val dialog=d.create();dialog.setOnShowListener{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                val q=e.text.toString().trim();if(q.isBlank()){e.error="Введіть адресу або назву";return@setOnClickListener}
+                st.put("drive_destination",q);dialog.dismiss();if(waze)launchWaze(q)else searchDestination(q)
+            }
+        };dialog.show()
+    }
+    private fun searchDestination(query:String){
+        if(navBusy){toast("Зачекайте на завершення запиту");return}
+        navBusy=true;val rev=++navRevision;navHint.text="Пошук…"
+        Thread{
+            val result=runCatching{OnlineNav.search(query)}
+            runOnUiThread{
+                navBusy=false
+                if(!alive||rev!=navRevision)return@runOnUiThread
+                val places=result.getOrNull()
+                if(places.isNullOrEmpty()){navHint.text="Місце не знайдено або немає мережі";return@runOnUiThread}
+                navHint.text="Виберіть пункт призначення"
+                AlertDialog.Builder(this).setTitle("Результати пошуку").setItems(places.map{it.title}.toTypedArray()){_,i->confirmDestination(places[i])}.setNegativeButton("Закрити",null).show()
+            }
+        }.start()
+    }
+    private fun confirmDestination(place:OnlineNav.Place){
+        if(navBusy){toast("Триває запит");return}
+        AlertDialog.Builder(this).setTitle("Пункт призначення").setMessage(place.title+"\nПобудувати маршрут від поточного GPS-місцеположення?")
+            .setPositiveButton("Побудувати"){_,_->buildRoute(place)}.setNegativeButton("Скасувати",null).show()
+    }
+    private fun buildRoute(place:OnlineNav.Place){
+        val l=freshFix()
+        if(l==null||l.accuracy>100f){toast("Потрібне точніше актуальне місцеположення GPS");requestGps();return}
+        if(navBusy)return
+        navBusy=true;val rev=++navRevision;navHint.text="Побудова маршруту…"
+        val origin=GeoPoint(l.latitude,l.longitude)
+        Thread{
+            val result=runCatching{OnlineNav.route(origin,place.point)}
+            runOnUiThread{
+                navBusy=false
+                if(!alive||rev!=navRevision)return@runOnUiThread
+                val route=result.getOrNull()
+                if(route==null||route.points.size<2){navHint.text="Не вдалося побудувати маршрут";toast("Перевірте інтернет або виберіть іншу точку");return@runOnUiThread}
+                routeLine?.let{map.overlays.remove(it)};destinationMarker?.let{map.overlays.remove(it)}
+                destinationPoint=place;activeRoute=route
+                routeLine=Polyline(map).apply{setPoints(route.points);outlinePaint.color=Color.rgb(55,132,245);outlinePaint.strokeWidth=dp(6).toFloat();map.overlays.add(this)}
+                destinationMarker=Marker(map).apply{position=place.point;title=place.title;setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_BOTTOM);map.overlays.add(this)}
+                selected=null;follow=true;map.controller.setZoom(16.0);map.controller.setCenter(origin);map.invalidate()
+                refreshNavigation()
+            }
+        }.start()
+    }
+    private fun clearRoute(){
+        navRevision++;activeRoute=null;destinationPoint=null;routeLine?.let{map.overlays.remove(it)};destinationMarker?.let{map.overlays.remove(it)}
+        routeLine=null;destinationMarker=null;navValues.forEach{it.text="—"};navHint.text="Пошук адреси або довге натискання на карті";map.invalidate()
+    }
+    private fun refreshNavigation(){
+        val route=activeRoute?:return
+        if(navBusy)return
+        val l=freshFix()
+        if(l==null||l.accuracy>100f){navValues.forEach{it.text="—"};navHint.text="Очікування точного GPS";return}
+        val p=OnlineNav.progress(route,GeoPoint(l.latitude,l.longitude))
+        if(p.offRoute){navValues.forEach{it.text="—"};navHint.text="Поза маршрутом · натисніть для перебудови";return}
+        navValues[0].text=java.time.LocalTime.now().plusSeconds(p.seconds.toLong()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        navValues[1].text=Store.fmt(p.metres/1000)+" км"
+        val minutes=kotlin.math.ceil(p.seconds/60).toInt();navValues[2].text=if(minutes>=60)"${minutes/60}:${(minutes%60).toString().padStart(2,'0')}" else "$minutes хв"
+        navHint.text=p.instruction
+    }
+    private fun lookupLimit(){
+        val l=freshFix()
+        if(l==null||l.accuracy>25f){toast("Для перевірки потрібен точний GPS");return}
+        if(limitBusy)return
+        val point=GeoPoint(l.latitude,l.longitude)
+        AlertDialog.Builder(this).setTitle("Обмеження швидкості").setMessage("Перевірити дані OpenStreetMap через Valhalla? Поточні координати передаються серверу. Дані можуть бути неповними — дотримуйтеся дорожніх знаків.")
+            .setNegativeButton("Ні",null).setPositiveButton("Перевірити"){_,_->
+                limitBusy=true;signText.text="…"
+                Thread{val result=runCatching{OnlineNav.speedLimit(point)}.getOrNull();runOnUiThread{
+                    limitBusy=false;if(!alive)return@runOnUiThread
+                    limitPoint=point;limitTime=SystemClock.elapsedRealtime()
+                    signText.text=result?.toString()?:"—"
+                    if(result==null)toast("Немає однозначного обмеження на карті")
+                }}.start()
+            }.show()
     }
     override fun onResume(){super.onResume();map.onResume();startGps();MusicAccess.reconnect(this);handler.removeCallbacks(tick);handler.post(tick)}
     override fun onPause(){handler.removeCallbacks(tick);stopGps();map.onPause();super.onPause()}
@@ -330,6 +431,8 @@ class DriveActivity:Activity(),LocationListener{
         }
         val file=selected?:p.getString("file",null)?.let{File(Tracks.dir(this),it)}
         if(file!=null&&file.isFile&&!loading&&(file.path!=lastLoaded||file.length()!=lastSize))loadTrack(file)
+        refreshNavigation()
+        val lp=limitPoint;if(!limitBusy&&(lp==null||loc==null||SystemClock.elapsedRealtime()-limitTime>60000||lp.distanceToAsDouble(GeoPoint(loc.latitude,loc.longitude))>35)){signText.text="—";limitPoint=null}
         val controller=MusicAccess.controller(this);val m=controller?.metadata
         music.text=m?.getString(MediaMetadata.METADATA_KEY_TITLE)?:m?.description?.title?.toString()?:"YouTube Music"
         artist.text=m?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.let{it+" · YouTube Music"}?:m?.description?.subtitle?.toString()?:when{!MusicAccess.allowed(this)->"Натисніть, щоб надати доступ";!MusicAccess.connected()&&controller==null->"Підключення медіасесії";controller==null->"Запустіть композицію";else->"YouTube Music"}
