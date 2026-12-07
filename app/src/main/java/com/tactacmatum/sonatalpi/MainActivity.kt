@@ -33,7 +33,7 @@ class MainActivity:Activity(){
     private val tick=object:Runnable{override fun run(){if(tab==0)updateHome() else if(tab==3)live?.text=diagnostic();handler.postDelayed(this,1500)}}
     private fun dp(x:Int)=(x*resources.displayMetrics.density).toInt()
     override fun onCreate(b:Bundle?){
-        super.onCreate(b);st=Store(this);Store.channel(this)
+        super.onCreate(b);window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);st=Store(this);Store.channel(this)
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("maintenance",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<ReminderWorker>(12,TimeUnit.HOURS).build())
         show(0)
