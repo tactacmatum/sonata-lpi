@@ -143,25 +143,55 @@ class MainActivity:Activity(){
         button("Додати виконане ТО"){serviceEditor()}
         button("Експорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-to-"+LocalDate.now()+".json"),61)}
         button("Імпорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),62)}
-        label("Найближче обслуговування",19f)
-        st.nextServices().sortedBy{st.kmLeft(it)?:Double.MAX_VALUE}.forEach{label(it.optString("name")+" • "+st.dueText(it))}
+        label("План наступного ТО",21f)
+        val entries=ServicePlan.build(st.serviceRows()).sortedWith(compareBy<ServicePlan.Entry>{it.urgency(st.odo())}.thenBy{it.kmLeft(st.odo())?:Double.MAX_VALUE}.thenBy{it.daysLeft()?:Long.MAX_VALUE})
+        val current=st.odo()
+        val lastOdo=st.serviceRows().mapNotNull{it.optDouble("odo").takeIf{v->v.isFinite()&&v>=0}}.maxOrNull()
+        if(current!=null&&lastOdo!=null&&current<lastOdo)label("Увага: поточний пробіг менший за пробіг в історії ТО. Уточніть одометр; залишок км для таких записів не розраховується.",14f)
+        label("Орієнтовний план YF 2.0 LPI. Мастило — режим важких умов. Огляди не означають обов’язкової заміни.",13f)
+        for(e in entries){
+            val card=panel()
+            val urgency=e.urgency(current)
+            val color=ink(when(urgency){0->R.color.sonata_red;1->R.color.sonata_amber;2->R.color.sonata_muted;else->R.color.sonata_green})
+            card.addView(textView(e.title,17f,ink(R.color.sonata_text),true))
+            val status=when(urgency){0->"Термін настав";1->"Незабаром";2->"Уточнити історію";else->"Заплановано"}
+            card.addView(textView(status,15f,color,true).apply{setPadding(0,dp(5),0,dp(3))})
+            val interval=listOfNotNull(e.km.takeIf{it>0}?.let{fmt(it,0)+" км"},e.months.takeIf{it>0}?.let{"$it міс."}).joinToString(" або ")
+            card.addView(textView((if(e.custom)"Власний інтервал: " else "Орієнтир: ")+interval,13f,ink(R.color.sonata_muted)))
+            val last=e.last
+            if(last!=null){
+                card.addView(textView("Останній запис: "+last.optString("date")+" · "+fmt(last.optDouble("odo"),0)+" км",13f,ink(R.color.sonata_muted)))
+                val due=listOfNotNull(e.nextKm()?.let{"до "+fmt(it,0)+" км"},e.nextDate()?.let{"до "+it.toString()}).joinToString(" або ")
+                val left=listOfNotNull(e.kmLeft(current)?.let{if(it<0)"прострочено "+fmt(-it,0)+" км" else "залишилось "+fmt(it,0)+" км"},e.daysLeft()?.let{if(it<0)"прострочено "+(-it)+" дн." else "залишилось "+it+" дн."}).joinToString(" · ")
+                card.addView(textView(due,16f,color,true))
+                if(left.isNotBlank())card.addView(textView(left,13f,color))
+            }else card.addView(textView("Немає підтвердженого запису. Уточніть дату й пробіг останньої роботи або огляду.",13f,ink(R.color.sonata_muted)))
+            if(e.rule!=null){
+                val action=textView(if(e.rule.inspection)"Записати огляд" else "Записати виконання",15f,ink(R.color.sonata_green),true).apply{setPadding(0,dp(10),0,dp(2));setOnClickListener{serviceEditor(e.rule)}}
+                card.addView(action)
+            }
+            addPanel(card)
+        }
+        label("Мастило АКПП — уточніть тип коробки та умови експлуатації; інтервал можна задати вручну. Колодки замінюють за станом.",13f)
+        val sources=textView("Джерела регламенту YF LPG",13f,ink(R.color.sonata_green)).apply{setPadding(dp(4),dp(8),dp(4),dp(8));setOnClickListener{startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://charok.page/maintenance/hyundai/sonata-yf")))}}
+        body.addView(sources)
         label("Історія",19f)
         history("service"){o->
             val breakdown=if(o.has("partsCost")&&o.has("laborCost"))"\nЗапчастини: ${fmt(o.optDouble("partsCost"),2)} грн · Робота: ${fmt(o.optDouble("laborCost"),2)} грн" else ""
             "${o.optString("date")} · ${o.optString("name")}\n${fmt(o.optDouble("odo"),0)} км · Сума: ${fmt(o.optDouble("price"),2)} грн"+breakdown+"\n"+o.optString("note")
         }
     }
-    private fun serviceEditor(){
+    private fun serviceEditor(rule:ServicePlan.Rule?=null){
         val l=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(4),dp(20),dp(8))}
         fun field(title:String,value:String="",numeric:Boolean=false):EditText{
             l.addView(textView(title,13f,ink(R.color.sonata_muted)).apply{setPadding(dp(4),dp(8),dp(4),0)})
             return EditText(this).apply{hint=title;setText(value);setSingleLine(true);inputType=if(numeric)InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_TEXT;l.addView(this)}
         }
-        val name=field("Назва ТО")
+        val name=field("Назва ТО",rule?.title?:"")
         val date=field("Дата (РРРР-ММ-ДД)",LocalDate.now().toString())
         val od=field("Пробіг, км",st.odo()?.let{fmt(it,0)}?:"",true)
-        val km=field("Інтервал ТО, км (0 — без нагадування)","0",true)
-        val months=field("Інтервал ТО, місяців (0 — без нагадування)","0",true)
+        val km=field("Інтервал ТО, км (0 — без нагадування)",rule?.km?.toString()?:"0",true)
+        val months=field("Інтервал ТО, місяців (0 — без нагадування)",rule?.months?.toString()?:"0",true)
         val parts=field("Запчастини, грн","0",true)
         val labor=field("Робота, грн","0",true)
         val total=textView("Сума: 0,00 грн",22f,ink(R.color.sonata_green),true).apply{setPadding(dp(4),dp(12),dp(4),dp(8))};l.addView(total)
@@ -181,7 +211,7 @@ class MainActivity:Activity(){
             val day=runCatching{LocalDate.parse(date.text.toString().trim())}.getOrNull();val mileage=num(od.text.toString());val interval=num(km.text.toString());val mo=months.text.toString().trim().toLongOrNull()
             val p=num(parts.text.toString());val w=num(labor.text.toString())
             if(name.text.isBlank()||day==null||day>LocalDate.now()||mileage==null||interval==null||mo==null||mo !in 0L..120L||p==null||w==null||!(p+w).isFinite()){toast("Перевірте введені значення");return@setOnClickListener}
-            st.append("service",JSONObject().put("name",name.text.toString().trim()).put("date",day.toString()).put("odo",mileage).put("interval",interval).put("months",mo).put("partsCost",p).put("laborCost",w).put("price",p+w).put("note",note.text.toString()))
+            st.append("service",JSONObject().put("name",name.text.toString().trim()).put("date",day.toString()).put("odo",mileage).put("interval",interval).put("months",mo).put("partsCost",p).put("laborCost",w).put("price",p+w).put("note",note.text.toString()).apply{if(rule!=null&&name.text.toString().trim()==rule.title)put("planId",rule.id)})
             if(st.odo()==null)st.number("odo",mileage)
             dialog.dismiss();refresh()
         }}
@@ -384,7 +414,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha08 · Дані локальні")
+        label("Версія 1.0.0-alpha09 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
