@@ -44,6 +44,8 @@ class ObdService:Service() {
         super.onDestroy()
     }
     private class Elm(val input:InputStream,val output:OutputStream) {
+        var lastRaw=""
+            private set
         fun ask(command:String,timeout:Long=3500):String {
             output.write((command+"\r").toByteArray(Charsets.US_ASCII)); output.flush()
             val sb=StringBuilder(); val until=SystemClock.elapsedRealtime()+timeout
@@ -54,7 +56,7 @@ class ObdService:Service() {
             throw IOException("ELM: немає відповіді ($command)")
         }
         fun bytes(command:String,marker:String,count:Int):List<Int>? {
-            val raw=ask(command)
+            val raw=ask(command);lastRaw=raw
             for(line in raw.linesOrCr()) {
                 val h=line.replace(" ","").uppercase()
                 if(h.startsWith(marker) && h.length>=marker.length+count*2) {
@@ -131,8 +133,21 @@ class ObdService:Service() {
                     val rpm=e.pid("0C",2)?.let{(it[0]*256+it[1])/4.0}
                     if(speed==null && rpm==null) throw IOException("ЕБУ не відповідає на стандартні PID")
                     val now=SystemClock.elapsedRealtime();val dt=if(last>0)(now-last)/3600000.0 else 0.0
-                    val rate=if(st.b("trustRate")) e.pid("5E",2)?.let{(it[0]*256+it[1])*0.05} else null
-                    val level=if(count%5==0) e.pid("2F")?.firstOrNull()?.let{it*100.0/255} else null
+                    val rawRate=e.pid("5E",2)?.let{(it[0]*256+it[1])*0.05}
+                    st.put("pid_015E_reply",e.lastRaw.trim().take(500))
+                    st.number("rawRate",rawRate)
+                    val rate=rawRate?.takeIf{st.b("trustRate")}
+                    val level=if(count%5==0){
+                        val value=e.pid("2F")?.firstOrNull()?.let{it*100.0/255}
+                        st.put("pid_012F_reply",e.lastRaw.trim().take(500));value
+                    }else null
+                    if(count==0){
+                        for(pid in listOf("00","20","40","60","0D","10","03","44","51")){
+                            val reply=e.ask("01"+pid)
+                            st.put("pid_01"+pid+"_reply",reply.trim().take(500))
+                        }
+                        st.put("pid_protocol",e.ask("ATDP").trim().take(100))
+                    }
                     val dist=if(speed!=null && dt<0.005) (lastSpeed+speed)*0.5*dt else 0.0
                     val fuel=if(rate!=null && lastRate!=null && dt<0.005) (rate+lastRate)*0.5*dt else null
                     st.sample(dist,fuel,level)
