@@ -47,7 +47,13 @@ class MusicAccess:NotificationListenerService(){
         @Volatile private var token:MediaSession.Token?=null
         @Volatile private var bound=false
         fun allowed(c:Context):Boolean=runCatching{
-            c.getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(ComponentName(c,MusicAccess::class.java))
+            val component=ComponentName(c,MusicAccess::class.java)
+            if(Build.VERSION.SDK_INT>=27){
+                c.getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(component)
+            }else{
+                android.provider.Settings.Secure.getString(c.contentResolver,"enabled_notification_listeners")
+                    .orEmpty().split(':').any{ComponentName.unflattenFromString(it)==component}
+            }
         }.getOrDefault(false)
         fun connected()=bound
         fun reconnect(c:Context){
