@@ -30,7 +30,16 @@ class Store(val c: Context) {
     fun serviceRows():List<JSONObject> {
         val a=rows("service"); val out=mutableListOf<JSONObject>(); for(i in 0 until a.length()) a.optJSONObject(i)?.let { out.add(it) }; return out
     }
-    fun nextServices():List<JSONObject> = serviceRows().groupBy{it.optString("name").trim().lowercase(Locale.ROOT)}.values.map{it.last()}
+    fun mergeService(incoming:List<JSONObject>):Int = synchronized(lock){
+        val existing=serviceRows().toMutableList()
+        fun key(o:JSONObject)=listOf(o.optString("name").trim(),o.optString("date"),o.optDouble("odo").toString(),o.optDouble("interval",0.0).toString(),o.optLong("months",0).toString(),o.optDouble("price").toString(),o.optString("note"),o.optDouble("partsCost").toString(),o.optDouble("laborCost").toString())
+        val seen=existing.map{key(it)}.toMutableSet()
+        var added=0
+        for(o in incoming)if(seen.add(key(o))){existing.add(o);added++}
+        val a=JSONArray();existing.sortedWith(compareBy<JSONObject>{it.optString("date")}.thenBy{it.optDouble("odo",0.0)}).forEach{a.put(it)}
+        put("service",a.toString());added
+    }
+    fun nextServices():List<JSONObject> = serviceRows().groupBy{it.optString("name").trim().lowercase(Locale.ROOT)}.values.map{group->group.maxWithOrNull(compareBy<JSONObject>{it.optString("date")}.thenBy{it.optDouble("odo",0.0)})!!}
     fun kmLeft(o:JSONObject):Double? = odo()?.let { now -> val interval=o.optDouble("interval",0.0); if(interval>0 && o.has("odo")) o.optDouble("odo")+interval-now else null }
     fun daysLeft(o:JSONObject):Long? = runCatching { val months=o.optLong("months",0); if(months<=0) null else java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(o.getString("date")).plusMonths(months)) }.getOrNull()
     fun dueKm() = nextServices().mapNotNull{kmLeft(it)}.minOrNull()
