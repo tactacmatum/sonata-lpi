@@ -19,6 +19,8 @@ class Store(val c: Context) {
     fun flag(k:String,v:Boolean) { p.edit().putBoolean(k,v).apply() }
     fun cap() = n("capacity")?.takeIf{it>0 && it<=85} ?: 68.0
     fun avg() = n("avg")?.takeIf{it>0}
+    fun measuredAverage() = FuelHistory.average(rows("fills"))
+    fun refreshAverage(){val v=measuredAverage();if(v!=null){number("avg",v);put("avgSource","journal")}else if(s("avgSource")=="journal"){number("avg",null);put("avgSource","")}}
     fun fuel() = n("fuel")?.coerceIn(0.0,cap())
     fun range():Double? = fuel()?.let { f -> avg()?.let { f*100/it } }
     fun odo() = n("odo")
@@ -26,7 +28,7 @@ class Store(val c: Context) {
     fun append(key:String,o:JSONObject) = synchronized(lock) {
         val a=rows(key); a.put(o); put(key,a.toString())
     }
-    fun delete(key:String,index:Int) = synchronized(lock) { val a=rows(key); if(index in 0 until a.length()){a.remove(index);put(key,a.toString())} }
+    fun delete(key:String,index:Int) = synchronized(lock) { val a=rows(key); if(index in 0 until a.length()){a.remove(index);put(key,a.toString());if(key=="fills")refreshAverage()} }
     fun serviceRows():List<JSONObject> {
         val a=rows("service"); val out=mutableListOf<JSONObject>(); for(i in 0 until a.length()) a.optJSONObject(i)?.let { out.add(it) }; return out
     }
@@ -49,18 +51,9 @@ class Store(val c: Context) {
         val od=recordedOdo?.takeIf{it.isFinite()&&it>=0}
         val o=JSONObject().put("date",LocalDate.now().toString()).put("litres",l).put("price",price).put("full",full).put("station",station).put("note",note)
         if(od!=null)o.put("odo",od)
-        if(full && od!=null) {
-            var sum=l
-            for(i in a.length()-1 downTo 0) {
-                val old=a.optJSONObject(i)?:continue
-                if(old.optBoolean("full")) {
-                    if(old.has("odo")) { val distance=od-old.optDouble("odo"); if(distance>0 && sum>0) number("avg",sum*100/distance) }
-                    break
-                }
-                sum+=old.optDouble("litres",0.0)
-            }
-        }
         append("fills",o)
+        refreshAverage()
+        if(od!=null)number("odo",od)
         if(full) number("fuel",cap()) else fuel()?.let { number("fuel",it+l.coerceAtMost(cap()-it)) }
     }
     fun sample(distance:Double,litres:Double?,level:Double?) = synchronized(lock) {
