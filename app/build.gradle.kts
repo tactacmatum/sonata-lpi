@@ -9,8 +9,8 @@ android {
         applicationId = "com.tactacmatum.sonatalpi"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.0.0-alpha11"
+        versionCode = 12
+        versionName = "1.0.0-alpha12"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
