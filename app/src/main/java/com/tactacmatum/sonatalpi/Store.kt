@@ -18,7 +18,10 @@ class Store(val c: Context) {
     fun number(k:String,v:Double?) { if(v==null) p.edit().remove(k).apply() else put(k,v.toString()) }
     fun flag(k:String,v:Boolean) { p.edit().putBoolean(k,v).apply() }
     fun cap() = n("capacity")?.takeIf{it>0 && it<=85} ?: 68.0
-    fun avg() = n("avg")?.takeIf{it>0}
+    fun lpgFactor()=n("lpgFactor")?.takeIf{it in .3..3.0}?:1.0
+    fun avg() = n("avg")?.takeIf{it>0}?:n("estimatedAvg")?.takeIf{it>0}
+    fun averageSource()=if(n("avg")!=null){if(s("avgSource")=="journal")"За заправками" else "Задана середня"}else if(n("estimatedAvg")!=null)"Оцінка OBD2" else "Немає даних"
+    fun tripAverage():Double? {val km=n("tripRateKm")?:0.0;val fuel=n("tripRateFuel")?:0.0;return if(km>=1&&fuel>0)fuel*100/km else null}
     fun measuredAverage() = FuelHistory.average(rows("fills"))
     fun refreshAverage(){val v=measuredAverage();if(v!=null){number("avg",v);put("avgSource","journal")}else if(s("avgSource")=="journal"){number("avg",null);put("avgSource","")}}
     fun fuel() = n("fuel")?.coerceIn(0.0,cap())
@@ -62,6 +65,11 @@ class Store(val c: Context) {
         if(distance>0) { odo()?.let{putN("odo",it+distance)}; putN("tripKm",(n("tripKm")?:0.0)+distance) }
         val used=litres ?: avg()?.let{it*distance/100}
         if(used!=null && used>=0) { fuel()?.let{putN("fuel",max(0.0,it-used))}; putN("tripFuel",(n("tripFuel")?:0.0)+used) }
+        if(litres!=null&&litres>=0){
+            val km=(n("tripRateKm")?:0.0)+distance;val usedTotal=(n("tripRateFuel")?:0.0)+litres
+            putN("tripRateKm",km);putN("tripRateFuel",usedTotal)
+            if(km>=1&&usedTotal>0)putN("estimatedAvg",usedTotal*100/km)
+        }
         if(level!=null && b("trustLevel")) putN("fuel",cap()*level.coerceIn(0.0,100.0)/100)
         e.apply()
     }
