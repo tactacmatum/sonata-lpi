@@ -35,10 +35,10 @@ class Store(val c: Context) {
     fun daysLeft(o:JSONObject):Long? = runCatching { val months=o.optLong("months",0); if(months<=0) null else java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(o.getString("date")).plusMonths(months)) }.getOrNull()
     fun dueKm() = nextServices().mapNotNull{kmLeft(it)}.minOrNull()
     fun dueText(o:JSONObject):String = listOfNotNull(kmLeft(o)?.let { if(it<0) "прострочено ${fmt(-it,0)} км" else "${fmt(it,0)} км" },daysLeft(o)?.let{if(it<0) "прострочено ${-it} дн." else "$it дн."}).joinToString(" · ").ifEmpty{"Без інтервалу"}
-    fun fill(l:Double,price:Double,full:Boolean) = synchronized(lock) {
+    fun fill(l:Double,price:Double,full:Boolean,station:String="",note:String="") = synchronized(lock) {
         val a=rows("fills")
         val od=odo()
-        val o=JSONObject().put("date",LocalDate.now().toString()).put("litres",l).put("price",price).put("full",full)
+        val o=JSONObject().put("date",LocalDate.now().toString()).put("litres",l).put("price",price).put("full",full).put("station",station).put("note",note)
         if(od!=null)o.put("odo",od)
         if(full && od!=null) {
             var sum=l
