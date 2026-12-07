@@ -126,17 +126,26 @@ class ObdService:Service() {
                 st.put("state","Підключення…")
                 val e=connect()
                 e.ask("ATZ",7000); e.ask("ATE0");e.ask("ATL0");e.ask("ATS0");e.ask("ATH0");e.ask("ATSP6")
-                var last=0L; var lastSpeed=0.0; var lastRate:Double?=null; var count=0; var lastScan=0L
-                st.number("tripKm",0.0);st.number("tripFuel",null)
+                var last=0L; var lastSpeed:Double?=null; var lastRate:Double?=null; var count=0; var lastScan=0L; var directSupported=true
+                st.number("tripKm",0.0);st.number("tripFuel",null);st.number("tripRateKm",0.0);st.number("tripRateFuel",0.0)
                 while(running) {
                     val speed=e.pid("0D")?.firstOrNull()?.toDouble()
                     val rpm=e.pid("0C",2)?.let{(it[0]*256+it[1])/4.0}
                     if(speed==null && rpm==null) throw IOException("ЕБУ не відповідає на стандартні PID")
-                    val now=SystemClock.elapsedRealtime();val dt=if(last>0)(now-last)/3600000.0 else 0.0
-                    val rawRate=e.pid("5E",2)?.let{(it[0]*256+it[1])*0.05}
-                    st.put("pid_015E_reply",e.lastRaw.trim().take(500))
+                    val map=e.pid("0B")?.firstOrNull()?.toDouble()
+                    st.put("pid_010B_reply",e.lastRaw.trim().take(500))
+                    val iat=e.pid("0F")?.firstOrNull()?.let{it-40.0}
+                    st.put("pid_010F_reply",e.lastRaw.trim().take(500))
+                    st.number("mapKpa",map);st.number("iatC",iat)
+                    val rawRate=if(directSupported||count%30==0){
+                        val value=e.pid("5E",2)?.let{(it[0]*256+it[1])*0.05}
+                        st.put("pid_015E_reply",e.lastRaw.trim().take(500))
+                        directSupported=value!=null;value
+                    }else null
                     st.number("rawRate",rawRate)
-                    val rate=rawRate?.takeIf{st.b("trustRate")}
+                    val direct=rawRate?.takeIf{st.b("trustRate")}
+                    val rate=direct?:LpgEstimate.litresPerHour(rpm,map,iat,st.lpgFactor())
+                    st.put("rateSource",if(direct!=null)"pid" else if(rate!=null)"map" else "")
                     val level=if(count%5==0){
                         val value=e.pid("2F")?.firstOrNull()?.let{it*100.0/255}
                         st.put("pid_012F_reply",e.lastRaw.trim().take(500));value
@@ -148,10 +157,13 @@ class ObdService:Service() {
                         }
                         st.put("pid_protocol",e.ask("ATDP").trim().take(100))
                     }
-                    val dist=if(speed!=null && dt<0.005) (lastSpeed+speed)*0.5*dt else 0.0
-                    val fuel=if(rate!=null && lastRate!=null && dt<0.005) (rate+lastRate)*0.5*dt else null
+                    val now=SystemClock.elapsedRealtime()
+                    val dt=if(last>0)(now-last)/3600000.0 else 0.0
+                    val validInterval=dt>0&&dt<=10.0/3600
+                    val dist=if(speed!=null&&lastSpeed!=null&&validInterval)(lastSpeed+speed)*0.5*dt else 0.0
+                    val fuel=if(rate!=null&&lastRate!=null&&validInterval)(rate+lastRate)*0.5*dt else null
                     st.sample(dist,fuel,level)
-                    last=now; lastSpeed=speed?:0.0;lastRate=rate
+                    last=now;lastSpeed=speed;lastRate=rate
                     st.number("speed",speed);st.number("rpm",rpm);st.number("rate",rate)
                     if(count%5==0){
                         st.number("temp",e.pid("05")?.firstOrNull()?.let{it-40.0})
