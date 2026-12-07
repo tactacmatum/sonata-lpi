@@ -20,9 +20,16 @@ class ObdService:Service() {
     @Volatile private var link:Closeable?=null
     private lateinit var st:Store
     private var worker:Thread?=null
+    private val clearRequested=java.util.concurrent.atomic.AtomicLong(0)
     override fun onBind(i:Intent?):IBinder?=null
     override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int {
         if(i?.action=="STOP"){ stopSelf(); return START_NOT_STICKY }
+        if(i?.action=="CLEAR_DTC"){
+            if(running && ::st.isInitialized && st.connected())clearRequested.set(SystemClock.elapsedRealtime())
+            else if(::st.isInitialized)st.clearEvent("Скидання не виконано: немає зв’язку")
+            if(!running)stopSelf()
+            return START_NOT_STICKY
+        }
         if(running) return START_NOT_STICKY
         st=Store(this); Store.channel(this)
         val stop=PendingIntent.getService(this,1,Intent(this,ObdService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -32,7 +39,7 @@ class ObdService:Service() {
         return START_NOT_STICKY
     }
     override fun onDestroy(){
-        running=false; runCatching{link?.close()}; worker?.interrupt()
+        running=false; clearRequested.set(0); runCatching{link?.close()}; worker?.interrupt()
         if(::st.isInitialized){st.flag("connected",false);st.flag("running",false); SonataWidget.refresh(this)}
         super.onDestroy()
     }
@@ -59,26 +66,39 @@ class ObdService:Service() {
         }
         fun String.linesOrCr()=split('\r','\n').map{it.trim()}
         fun pid(id:String,count:Int=1)=bytes("01$id","41$id",count)
-        fun errors():Pair<Boolean,String> {
-            val raw=ask("03")
-            val codes=linkedSetOf<String>(); var found=false; var remaining=0
-            for(line in raw.linesOrCr()) {
-                val compact=line.replace(" ","").uppercase()
-                // ELM formatted CAN responses can use 0:, 1: prefixes. Do not guess multi-frame count.
-                if(!compact.startsWith("43") || compact.length<4 || !compact.all{it in "0123456789ABCDEF"}) continue
-                val bytes=compact.chunked(2).filter{it.length==2}.map{it.toInt(16)}
-                if(bytes.size<2)continue
-                found=true
-                // ISO 15765 uses a DTC count byte following service 43.
-                remaining=bytes[1]
-                if(remaining*2>bytes.size-2){found=false;continue}
-                for(j in 0 until remaining) {
-                    val a=bytes[2+j*2];val b=bytes[3+j*2];if(a==0&&b==0)continue
-                    codes.add("%s%d%X%02X".format("PCBU"[a shr 6],(a shr 4) and 3,a and 15,b))
-                }
-            }
-            return found to if(found) codes.joinToString(", ") else "Неповна відповідь; див. журнал"
+        fun errors(mode:String)=Dtc.parse(ask(mode),mode)
+    }
+    private fun scanErrors(e:Elm){
+        val newly=linkedSetOf<String>()
+        for(mode in Dtc.modes){newly.addAll(st.recordDtc(mode,e.errors(mode)))}
+        if(newly.isNotEmpty() && (Build.VERSION.SDK_INT<33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)){
+            val message=newly.joinToString("; "){it+" — "+Dtc.explain(it)}
+            try{getSystemService(NotificationManager::class.java).notify(44,Notification.Builder(this,"dtc").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("Sonata LPI · Нові коди OBD2").setContentText(message).setStyle(Notification.BigTextStyle().bigText(message)).setContentIntent(Store.intent(this)).setAutoCancel(true).build())}catch(_:SecurityException){}
         }
+    }
+    private fun clearErrors(e:Elm,requested:Long){
+        if(SystemClock.elapsedRealtime()-requested>15000){st.clearEvent("Скидання не виконано: минув час підтвердження");return}
+        try{
+            // Read immediately before writing, not from cached preferences.
+            val speed=e.pid("0D")?.firstOrNull()
+            val rpm=e.pid("0C",2)?.let{(it[0]*256+it[1])/4.0}
+            if(speed!=0||rpm!=0.0){st.clearEvent("Скидання заблоковано: потрібні 0 км/год, 0 об/хв і увімкнене запалювання");return}
+            scanErrors(e)
+            val s2=e.pid("0D")?.firstOrNull();val r2=e.pid("0C",2)?.let{(it[0]*256+it[1])/4.0}
+            if(s2!=0||r2!=0.0||SystemClock.elapsedRealtime()-requested>15000){st.clearEvent("Скидання заблоковано: стан авто змінився або минув час підтвердження");return}
+            st.clearEvent("Команду 04 надіслано; результат перевіряється")
+            val ack=Dtc.clearAck(e.ask("04",5000))
+            st.invalidateDtc()
+            scanErrors(e)
+            val result=when{
+                !ack->"ЕБУ не підтвердив очищення; перевірте повторним зчитуванням"
+                !st.dtcValid("03")->"ЕБУ підтвердив команду, але повторне зчитування не вдалося"
+                st.currentCodes("03").isNotEmpty()->"ЕБУ підтвердив команду; збережені коди залишилися: "+st.currentCodes("03").joinToString(", ")
+                else->"ЕБУ підтвердив очищення; збережених кодів 03 не виявлено. Постійні коди можуть залишатися."
+            }
+            st.clearEvent(result)
+        }catch(ex:Exception){st.invalidateDtc();st.clearEvent("Результат скидання невідомий: "+(ex.message?:"втрата зв’язку"));throw ex}
+        finally{SonataWidget.refresh(this)}
     }
     private fun connect():Elm {
         if(st.s("transport","bt")=="wifi") {
@@ -104,7 +124,7 @@ class ObdService:Service() {
                 st.put("state","Підключення…")
                 val e=connect()
                 e.ask("ATZ",7000); e.ask("ATE0");e.ask("ATL0");e.ask("ATS0");e.ask("ATH0");e.ask("ATSP6")
-                var last=0L; var lastSpeed=0.0; var lastRate:Double?=null; var count=0
+                var last=0L; var lastSpeed=0.0; var lastRate:Double?=null; var count=0; var lastScan=0L
                 st.number("tripKm",0.0);st.number("tripFuel",null)
                 while(running) {
                     val speed=e.pid("0D")?.firstOrNull()?.toDouble()
@@ -123,9 +143,10 @@ class ObdService:Service() {
                         st.number("volts",e.pid("42",2)?.let{(it[0]*256+it[1])/1000.0})
                         st.number("rawLevel",level)
                     }
-                    if(count==0 || st.b("scan")) {
-                        st.flag("scan",false)
-                        val (valid,codes)=e.errors();st.flag("dtcValid",valid);st.put("dtc",codes)
+                    val requested=clearRequested.getAndSet(0)
+                    if(requested!=0L){clearErrors(e,requested);lastScan=SystemClock.elapsedRealtime()}
+                    else if(lastScan==0L || SystemClock.elapsedRealtime()-lastScan>=60000 || st.b("scan")) {
+                        st.flag("scan",false);scanErrors(e);lastScan=SystemClock.elapsedRealtime()
                     }
                     st.number("last",System.currentTimeMillis().toDouble());st.flag("connected",true);hadSession=true
                     if(count++%5==0)SonataWidget.refresh(this)
@@ -133,7 +154,7 @@ class ObdService:Service() {
                 }
             } catch(ex:Exception){ if(running)st.put("state","Повтор: "+(ex.message?:ex.javaClass.simpleName).take(90)) }
             finally {
-                runCatching{link?.close()};link=null;st.flag("connected",false)
+                runCatching{link?.close()};link=null;st.flag("connected",false);if(clearRequested.getAndSet(0)!=0L)st.clearEvent("Скидання скасовано: втрачено зв’язок")
                 if(hadSession && (st.n("tripKm")?:0.0)>0.02) {
                     val o=JSONObject().put("date",LocalDateTime.now().toString()).put("km",st.n("tripKm"))
                     st.n("tripFuel")?.let{o.put("fuel",it)}

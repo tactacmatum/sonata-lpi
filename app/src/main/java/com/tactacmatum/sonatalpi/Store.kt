@@ -63,6 +63,40 @@ class Store(val c: Context) {
         if(level!=null && b("trustLevel")) putN("fuel",cap()*level.coerceIn(0.0,100.0)/100)
         e.apply()
     }
+    fun dtcKey(mode:String)=when(mode){"03"->"dtc";"07"->"dtc_pending";else->"dtc_permanent"}
+    fun dtcValid(mode:String)=b(if(mode=="03")"dtcValid" else dtcKey(mode)+"Valid")
+    fun currentCodes(mode:String):Set<String> = if(!dtcValid(mode))emptySet() else s(dtcKey(mode)).split(", ").filter{it.matches(Regex("[PCBU][0-3][0-9A-F]{3}"))}.toSet()
+    fun allCodes()=Dtc.modes.flatMap{currentCodes(it)}.toSet()
+    fun recordDtc(mode:String,scan:Dtc.Scan):Set<String> = synchronized(lock){
+        val key=dtcKey(mode);val validKey=if(mode=="03")"dtcValid" else key+"Valid"
+        if(!scan.valid){flag(validKey,false);return@synchronized emptySet()}
+        val a=rows("dtc_history");val now=System.currentTimeMillis()
+        val new=linkedSetOf<String>();val seen=mutableSetOf<String>()
+        for(i in 0 until a.length()){
+            val o=a.optJSONObject(i)?:continue
+            if(o.optString("mode")!=mode||!o.optBoolean("present"))continue
+            val code=o.optString("code")
+            if(code in scan.codes){o.put("last",now);seen.add(code)}
+            else{o.put("present",false);o.put("ended",now)}
+        }
+        for(code in scan.codes-seen){
+            val o=JSONObject().put("mode",mode).put("code",code).put("first",now).put("last",now).put("present",true)
+            odo()?.let{o.put("odo",it)}
+            a.put(o);new.add(code)
+        }
+        // Keep all currently present entries plus the latest historical episodes (max 2000 inactive).
+        var inactive=0
+        for(i in a.length()-1 downTo 0){
+            if(a.optJSONObject(i)?.optBoolean("present")!=true){inactive++;if(inactive>2000)a.remove(i)}
+        }
+        p.edit().putString("dtc_history",a.toString()).putString(key,scan.codes.joinToString(", ")).putBoolean(validKey,true).putString(key+"Time",now.toString()).apply()
+        new
+    }
+    fun invalidateDtc(){Dtc.modes.forEach{flag(if(it=="03")"dtcValid" else dtcKey(it)+"Valid",false)}}
+    fun clearEvent(message:String){
+        put("dtc_clear_result",message)
+        append("dtc_events",JSONObject().put("time",System.currentTimeMillis()).put("message",message))
+    }
     fun connected() = b("connected") && System.currentTimeMillis()-(n("last")?:0.0)<20000
     fun status():String = if(connected()) "OBD2 • підключено" else if(s("state").isNotEmpty() && b("running")) s("state") else "OBD2 • відключено"
     companion object {
@@ -72,6 +106,7 @@ class Store(val c: Context) {
             val m=c.getSystemService(NotificationManager::class.java)
             m.createNotificationChannel(NotificationChannel("obd","OBD2",NotificationManager.IMPORTANCE_LOW))
             m.createNotificationChannel(NotificationChannel("maintenance","Нагадування ТО",NotificationManager.IMPORTANCE_DEFAULT))
+            m.createNotificationChannel(NotificationChannel("dtc","Помилки OBD2",NotificationManager.IMPORTANCE_DEFAULT))
         }
         fun intent(c:Context) = PendingIntent.getActivity(c,0,android.content.Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }

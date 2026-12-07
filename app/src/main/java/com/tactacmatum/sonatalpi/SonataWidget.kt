@@ -24,7 +24,7 @@ class SonataWidget:AppWidgetProvider(){
             val green=c.getColor(R.color.sonata_green);val red=c.getColor(R.color.sonata_red);val amber=c.getColor(R.color.sonata_amber);val muted=c.getColor(R.color.sonata_muted);val fg=c.getColor(R.color.sonata_text)
             val fuel=st.fuel();val pct=fuel?.let{(100*it/st.cap()).toInt()}?:0
             val fuelColor=if(fuel==null)muted else if(pct<10)red else if(pct<25)amber else green
-            val due=st.dueKm();val valid=st.b("dtcValid");val errors=valid&&st.s("dtc").isNotEmpty()
+            val due=st.dueKm();val valid=st.dtcValid("03");val codes=st.allCodes();val errors=codes.isNotEmpty()
             for(id in ids){
                 val opts=m.getAppWidgetOptions(id)
                 val height=opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,80).takeIf{it>0}?:80
@@ -52,11 +52,11 @@ class SonataWidget:AppWidgetProvider(){
                 rv.setTextColor(R.id.w_due,if(due!=null && due<=0)red else if(due!=null && due<1000)amber else fg)
                 rv.setProgressBar(R.id.w_bar,100,pct,false)
                 listOf(R.id.w_bar,R.id.w_bar_amber,R.id.w_bar_red).forEach{barId->rv.setProgressBar(barId,100,pct,false);rv.setViewVisibility(barId,if(barId==(if(fuelColor==red)R.id.w_bar_red else if(fuelColor==amber)R.id.w_bar_amber else R.id.w_bar))android.view.View.VISIBLE else android.view.View.GONE)}
-                rv.setTextViewText(R.id.w_status,if(!valid)"Не перевірено" else if(errors)"Помилки" else "Без помилок")
-                rv.setTextColor(R.id.w_status,if(!valid)muted else if(errors)red else green)
+                rv.setTextViewText(R.id.w_status,if(errors)"DTC: "+codes.size else if(!valid)"Не перевірено" else "DTC 03: 0")
+                rv.setTextColor(R.id.w_status,if(errors)red else if(!valid)muted else green)
                 rv.setTextViewText(R.id.w_temp,Store.fmt(st.n("temp"),0)+"°");rv.setTextViewText(R.id.w_volt,Store.fmt(st.n("volts"))+" В")
                 rv.setInt(R.id.w_bt,"setColorFilter",if(st.connected())green else muted)
-                rv.setInt(R.id.w_check,"setColorFilter",if(!valid)muted else if(errors)red else green)
+                rv.setInt(R.id.w_check,"setColorFilter",if(errors)red else if(!valid)muted else green)
                 rv.setContentDescription(R.id.w_bt,if(st.connected())"OBD2 підключено" else "OBD2 відключено; останні дані")
                 rv.setOnClickPendingIntent(R.id.widget_root,Store.intent(c))
                 m.updateAppWidget(id,rv)

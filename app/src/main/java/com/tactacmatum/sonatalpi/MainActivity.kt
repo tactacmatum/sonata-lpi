@@ -111,7 +111,7 @@ class MainActivity:Activity(){
         fuelBar=bar;body.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{bottomMargin=dp(10);marginStart=dp(4);marginEnd=dp(4)})
         pair(metric("avg","Середня витрата","л/100 км"){show(2)},metric("instant","Миттєва витрата","л/100 км"){show(3)})
         pair(metric("temp","Температура","°C"){show(3)},metric("volts","Напруга","В"){show(3)})
-        val diag=panel();diag.addView(textView("Діагностика двигуна",13f,ink(R.color.sonata_muted),true));diag.addView(textView("Не перевірено",19f,ink(R.color.sonata_muted),true).also{homeValues["errors"]=it}.apply{setPadding(0,dp(6),0,0)});diag.setOnClickListener{show(3)};addPanel(diag)
+        val diag=panel();diag.addView(textView("Діагностика двигуна",13f,ink(R.color.sonata_muted),true));diag.addView(textView("Не перевірено",19f,ink(R.color.sonata_muted),true).also{homeValues["errors"]=it}.apply{setPadding(0,dp(6),0,0)});diag.setOnClickListener{show(3);dtcJournal()};addPanel(diag)
         val due=panel();due.addView(textView("Наступне ТО",14f,ink(R.color.sonata_muted),true));due.addView(textView("Не задано",16f,ink(R.color.sonata_text)).also{homeValues["service"]=it}.apply{setPadding(0,dp(5),0,0)});due.addView(value("due",36f),LinearLayout.LayoutParams(-1,dp(44)));due.addView(textView("км",12f,ink(R.color.sonata_muted)));due.setOnClickListener{show(1)};addPanel(due)
         label("Паливо й запас ходу — оцінки. Поза з’єднанням показані останні дані.",12f)
         button("Підключення OBD2"){show(3)}
@@ -125,8 +125,8 @@ class MainActivity:Activity(){
         val percent=st.fuel()?.let{100*it/st.cap()};val gasColor=when{percent==null->ink(R.color.sonata_muted);percent<10->ink(R.color.sonata_red);percent<25->ink(R.color.sonata_amber);else->ink(R.color.sonata_green)}
         fuelBar?.progress=(percent?:0.0).toInt();fuelBar?.progressTintList=ColorStateList.valueOf(gasColor)
         homeValues["status"]?.apply{text=if(st.connected())"● OBD2 підключено" else "○ OBD2 офлайн · останні дані";setTextColor(if(st.connected())ink(R.color.sonata_green) else ink(R.color.sonata_muted))}
-        val valid=st.b("dtcValid");val error=valid&&st.s("dtc").isNotEmpty()
-        homeValues["errors"]?.apply{text=if(!valid)"Помилки не перевірено" else if(error)"Виявлено: "+st.s("dtc") else "Без помилок двигуна";setTextColor(if(!valid)ink(R.color.sonata_muted) else if(error)ink(R.color.sonata_red) else ink(R.color.sonata_green))}
+        val valid=st.dtcValid("03");val codes=st.allCodes();val error=codes.isNotEmpty()
+        homeValues["errors"]?.apply{text=if(error)"Виявлено: "+codes.joinToString(", ") else if(!valid)"Помилки не перевірено" else "Збережених кодів немає";setTextColor(if(error)ink(R.color.sonata_red) else if(!valid)ink(R.color.sonata_muted) else ink(R.color.sonata_green))}
         val due=st.dueKm();set("due",due,0)
         val next=st.nextServices().filter{st.kmLeft(it)!=null}.minByOrNull{st.kmLeft(it)?:Double.MAX_VALUE}
         homeValues["service"]?.text=next?.optString("name")?:"Не задано"
@@ -179,20 +179,61 @@ class MainActivity:Activity(){
         }
     }
     private fun diagnostic():String {
-        val error=if(!st.b("dtcValid")) "Не перевірено / неповна відповідь" else if(st.s("dtc").isEmpty())"Збережених DTC двигуна немає" else st.s("dtc")
-        return "${st.status()}\n\nШвидкість: ${fmt(st.n("speed"),0)} км/год\nОберти: ${fmt(st.n("rpm"),0)} об/хв\nТемпература: ${fmt(st.n("temp"),0)} °C\nНапруга: ${fmt(st.n("volts"))} В\nРівень PID 012F: ${fmt(st.n("rawLevel"))}%\nПаливна витрата PID 015E: ${fmt(st.n("rate"))} л/год\n\nDTC: $error\n${decode(st.s("dtc"))}\n\n${if(st.connected())"Поточне опитування" else "Показники можуть бути застарілими"}"
+        val result=Dtc.modes.joinToString("\n\n"){mode->
+            val codes=st.currentCodes(mode)
+            Dtc.name(mode)+" · "+mode+": "+if(!st.dtcValid(mode))"немає підтвердженої відповіді" else if(codes.isEmpty())"кодів немає" else codes.joinToString("\n","\n"){it+" — "+Dtc.explain(it)}
+        }
+        return "${st.status()}\n\n$result\n\nШвидкість: ${fmt(st.n("speed"),0)} км/год\nОберти: ${fmt(st.n("rpm"),0)} об/хв\nТемпература: ${fmt(st.n("temp"),0)} °C\nНапруга: ${fmt(st.n("volts"))} В\nРівень PID 012F: ${fmt(st.n("rawLevel"))}%\nПаливна витрата PID 015E: ${fmt(st.n("rate"))} л/год\n\n${if(st.connected())"Поточне опитування" else "Останні отримані дані"}\n\n${st.s("dtc_clear_result")}"
     }
-    private fun decode(s:String):String {
-        val m=mapOf("P0300" to "Випадкові/множинні пропуски запалювання","P0301" to "Пропуски у циліндрі 1","P0302" to "Пропуски у циліндрі 2","P0303" to "Пропуски у циліндрі 3","P0304" to "Пропуски у циліндрі 4","P0171" to "Збіднена суміш","P0172" to "Збагачена суміш","P0420" to "Низька ефективність каталізатора","P0118" to "Високий сигнал датчика температури ОР","P0442" to "Малий витік системи EVAP")
-        return s.split(", ").mapNotNull{m[it]?.let{d->"$it — $d"}}.joinToString("\n")
+    private fun dtcDate(ms:Long):String=if(ms<=0)"—" else java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
+    private fun dtcJournal(){
+        tab=5;live=null;body.removeAllViews()
+        label("Журнал помилок OBD2",25f)
+        button("Назад до OBD2"){show(3)}
+        label("Збережені, очікувані та постійні коди. Історія зберігається після скидання. Статус «не виявлено» не означає підтверджений ремонт.",14f)
+        button("Оновити журнал"){dtcJournal()}
+        val a=st.rows("dtc_history")
+        if(a.length()==0)label("Поки немає записів")
+        for(i in a.length()-1 downTo maxOf(0,a.length()-200)){
+            val o=a.optJSONObject(i)?:continue
+            val code=o.optString("code");val mode=o.optString("mode");val present=o.optBoolean("present")
+            val card=panel()
+            card.addView(textView(code,29f,ink(if(present)R.color.sonata_red else R.color.sonata_muted),true))
+            val status=if(!present)"Не виявлено повторним скануванням" else if(!st.connected()||!st.dtcValid(mode))"Була виявлена · поточний стан невідомий" else "Виявлена"
+            card.addView(textView(Dtc.name(mode)+" • "+status,13f,ink(R.color.sonata_muted)).apply{setPadding(0,dp(4),0,dp(6))})
+            card.addView(textView(Dtc.explain(code),17f,ink(R.color.sonata_text),true))
+            card.addView(textView("Вперше: "+dtcDate(o.optLong("first"))+"\nОстаннє виявлення: "+dtcDate(o.optLong("last"))+(if(o.has("ended"))"\nНе виявлено: "+dtcDate(o.optLong("ended")) else "")+(if(o.has("odo"))"\nПробіг: "+fmt(o.optDouble("odo"),0)+" км" else ""),13f,ink(R.color.sonata_muted)).apply{setPadding(0,dp(8),0,dp(8))})
+            card.addView(textView(Dtc.advice(code),14f,ink(R.color.sonata_text)))
+            addPanel(card)
+        }
+        label("Історія скидань",19f)
+        val events=st.rows("dtc_events")
+        if(events.length()==0)label("Скидань не було")
+        for(i in events.length()-1 downTo maxOf(0,events.length()-100)){
+            val o=events.optJSONObject(i)?:continue
+            label(dtcDate(o.optLong("time"))+"\n"+o.optString("message"),14f)
+        }
+    }
+    private fun confirmClear(){
+        if(!st.connected()){toast("Підключіть ELM327 та увімкніть запалювання");return}
+        AlertDialog.Builder(this).setTitle("Скинути коди OBD2?")
+            .setMessage("Лише на припаркованому автомобілі: двигун вимкнений, запалювання увімкнене. Команда 04 очищає збережені та очікувані коди всіх блоків, які підтримують стандартне OBD2, стоп-кадр і готовність моніторів. Постійні коди можуть залишитися. Це не усуває несправність. Журнал у застосунку збережеться.")
+            .setNegativeButton("Скасувати",null)
+            .setPositiveButton("Скинути"){_,_->
+                if(!st.connected()){toast("Зв’язок втрачено");return@setPositiveButton}
+                try{startService(Intent(this,ObdService::class.java).setAction("CLEAR_DTC"));toast("Запит передано. Дочекайтесь результату в OBD2.")}catch(e:Exception){toast("Не вдалося передати запит")}
+            }.show()
     }
     private fun obd(){
-        label("Діагностика ELM327",23f);live=label(diagnostic())
+        label("Діагностика ELM327",23f)
+        button("Журнал помилок"){dtcJournal()}
+        button("Повторно зчитати DTC"){if(st.connected()){st.flag("scan",true);toast("Запит передано")}else toast("Спочатку підключіть OBD2")}
+        button("Скинути помилки OBD2"){confirmClear()}
+        live=label(diagnostic())
         button("Підключити"){connect()}
         button("Відключити"){stopService(Intent(this,ObdService::class.java));st.flag("running",false);st.flag("connected",false);refresh()}
-        button("Повторно зчитати DTC"){if(st.connected()){st.flag("scan",true);toast("Запит передано")}else toast("Спочатку підключіть OBD2")}
         button("Налаштування адаптера"){show(4)}
-        label("Читання стандартних CAN PID; розширені параметри LPI потребують перевірки. Не користуйтеся під час керування.")
+        label("Стандартні коди CAN; специфічні блоки Hyundai LPI потребують окремої перевірки. Не користуйтеся під час керування.")
     }
     private fun btPermission():Boolean{
         if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT),12);return false};return true
@@ -231,7 +272,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha03 · Дані локальні")
+        label("Версія 1.0.0-alpha04 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
