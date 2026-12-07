@@ -6,6 +6,10 @@ import android.bluetooth.BluetoothManager
 import android.content.*
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
+import android.util.TypedValue
 import android.os.*
 import android.text.InputType
 import android.view.*
@@ -20,8 +24,13 @@ class MainActivity:Activity(){
     private lateinit var body:LinearLayout
     private var tab=0
     private var live:TextView?=null
+    private val homeValues=mutableMapOf<String,TextView>()
+    private var fuelBar:ProgressBar?=null
+    private fun ink(id:Int)=getColor(id)
+    private fun shape(color:Int,radius:Int=16)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
+    private fun textView(s:String,size:Float,color:Int,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);includeFontPadding=false;if(bold)setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
     private val handler=Handler(Looper.getMainLooper())
-    private val tick=object:Runnable{override fun run(){live?.text=when(tab){0->dashboard();3->diagnostic();else->""};handler.postDelayed(this,1500)}}
+    private val tick=object:Runnable{override fun run(){if(tab==0)updateHome() else if(tab==3)live?.text=diagnostic();handler.postDelayed(this,1500)}}
     private fun dp(x:Int)=(x*resources.displayMetrics.density).toInt()
     override fun onCreate(b:Bundle?){
         super.onCreate(b);st=Store(this);Store.channel(this)
@@ -33,21 +42,34 @@ class MainActivity:Activity(){
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
     private fun fmt(x:Double?,d:Int=1)=Store.fmt(x,d)
     private fun show(page:Int){
-        tab=page;live=null
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(10),dp(14),dp(8));setBackgroundColor(Color.parseColor("#121619"))}
-        root.addView(TextView(this).apply{text="SONATA  LPI";textSize=25f;setTextColor(Color.WHITE);setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);setPadding(0,dp(6),0,dp(12))})
-        val nav=HorizontalScrollView(this);val row=LinearLayout(this)
-        listOf("Авто","ТО","Газ","OBD2","Опції").forEachIndexed{i,s->row.addView(Button(this).apply{text=s;isAllCaps=false;alpha=if(page==i)1f else .65f;setOnClickListener{show(i)}})}
-        nav.addView(row);root.addView(nav)
-        val scroll=ScrollView(this);body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(8),0,dp(20))}
-        scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
+        tab=page;live=null;homeValues.clear();fuelBar=null
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(6));setBackgroundColor(ink(R.color.sonata_bg))}
+        val scroll=ScrollView(this).apply{isFillViewport=false;clipToPadding=false}
+        body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(4),0,dp(12))}
+        scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;background=shape(ink(R.color.sonata_card),18);setPadding(dp(2),dp(5),dp(2),dp(5))}
+        val icons=listOf(R.drawable.nav_car,R.drawable.nav_service,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_settings)
+        listOf("Авто","ТО","Газ","OBD2","Опції").forEachIndexed{i,s->
+            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(5),0,dp(5));setOnClickListener{show(i)}}
+            val tint=if(page==i)ink(R.color.sonata_green) else ink(R.color.sonata_muted)
+            item.addView(ImageView(this).apply{setImageResource(icons[i]);imageTintList=ColorStateList.valueOf(tint);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(23),dp(23)))
+            item.addView(textView(s,12f,tint,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(4),0,0)})
+            nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        root.addView(nav);setContentView(root)
+        window.statusBarColor=ink(R.color.sonata_bg);window.navigationBarColor=ink(R.color.sonata_bg)
+        val light=(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)!=android.content.res.Configuration.UI_MODE_NIGHT_YES
+        window.decorView.systemUiVisibility=if(light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
         when(page){0->home();1->maintenance();2->gas();3->obd();4->settings()}
     }
     private fun label(s:String,size:Float=16f):TextView{
-        val t=TextView(this).apply{text=s;textSize=size;setTextColor(Color.parseColor("#E9EFF0"));setPadding(dp(4),dp(8),dp(4),dp(8))}
+        val t=textView(s,size,ink(R.color.sonata_text)).apply{setPadding(dp(4),dp(8),dp(4),dp(8))}
         body.addView(t);return t
     }
-    private fun button(s:String,action:()->Unit){body.addView(Button(this).apply{text=s;isAllCaps=false;setOnClickListener{action()}})}
+    private fun button(s:String,action:()->Unit){
+        val t=textView(s,16f,ink(R.color.sonata_text),true).apply{gravity=Gravity.CENTER_VERTICAL;minHeight=dp(48);setPadding(dp(16),dp(12),dp(16),dp(12));background=android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x2263D5A2),shape(ink(R.color.sonata_card),14),null);isClickable=true;isFocusable=true;setOnClickListener{action()}}
+        body.addView(t,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+    }
     private fun refresh(){SonataWidget.refresh(this);show(tab)}
     private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
     private fun num(s:String)=s.trim().replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite() && it>=0}
@@ -59,8 +81,57 @@ class MainActivity:Activity(){
         d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{if(save(inputs.map{it.text.toString()})){d.dismiss();refresh()}else toast("Перевірте введені значення")}}
         d.show()
     }
-    private fun dashboard()="Hyundai Sonata YF · 2013 · 2.0 LPI\n\n${st.status()}\n\nЗапас ходу     ${fmt(st.range(),0)} км\nЗалишок газу     ${fmt(st.fuel())} л\nСередня витрата     ${fmt(st.avg())} л/100 км\nДо ТО     ${fmt(st.dueKm(),0)} км\n\nПробіг     ${fmt(st.odo(),0)} км\nТемпература     ${fmt(st.n("temp"),0)} °C\nНапруга     ${fmt(st.n("volts"))} В\n\nПаливо й запас ходу — оцінки. Дані OBD2 при відключенні збережені, не поточні."
-    private fun home(){live=label(dashboard(),19f);button("Підключити OBD2"){show(3)};button("Встановити пробіг"){odoDialog()};button("Найближче ТО"){show(1)}}
+    private fun panel():LinearLayout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=shape(ink(R.color.sonata_card));setPadding(dp(14),dp(12),dp(14),dp(12))}
+    private fun addPanel(v:View){body.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})}
+    private fun value(k:String,size:Float=36f):TextView=textView("—",size,ink(R.color.sonata_text)).apply{typeface=Typeface.create("sans-serif-condensed",Typeface.BOLD);setSingleLine(true);setAutoSizeTextTypeUniformWithConfiguration(20,size.toInt(),1,TypedValue.COMPLEX_UNIT_SP);homeValues[k]=this}
+    private fun metric(k:String,title:String,unit:String,action:()->Unit):LinearLayout=panel().apply{
+        addView(textView(title,13f,ink(R.color.sonata_muted),true))
+        addView(value(k),LinearLayout.LayoutParams(-1,dp(44)))
+        addView(textView(unit,12f,ink(R.color.sonata_muted)))
+        isClickable=true;isFocusable=true;setOnClickListener{action()}
+    }
+    private fun pair(a:View,b:View){
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        row.addView(a,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+        row.addView(b,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(5)})
+        addPanel(row)
+    }
+    private fun home(){
+        val head=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(3),dp(6),dp(3),dp(14))}
+        val heading=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        heading.addView(textView("Hyundai Sonata",27f,ink(R.color.sonata_text),true))
+        heading.addView(textView("YF · 2013 · 2.0 LPI",14f,ink(R.color.sonata_muted)).apply{setPadding(0,dp(3),0,dp(5))})
+        heading.addView(textView("OBD2 • відключено",12f,ink(R.color.sonata_muted)).also{homeValues["status"]=it;it.setOnClickListener{show(3)}})
+        head.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        head.addView(ImageView(this).apply{setImageResource(R.drawable.hyundai_launcher);contentDescription="Hyundai"},LinearLayout.LayoutParams(dp(62),dp(62)))
+        addPanel(head)
+        val od=panel();od.addView(textView("Загальний пробіг · км",14f,ink(R.color.sonata_muted),true));od.addView(value("odo",42f),LinearLayout.LayoutParams(-1,dp(50)));od.setOnClickListener{odoDialog()};addPanel(od)
+        pair(metric("range","Запас ходу","км"){show(2)},metric("fuel","Залишок газу","л"){show(2)})
+        val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressBackgroundTintList=ColorStateList.valueOf(ink(R.color.sonata_track));progressTintList=ColorStateList.valueOf(ink(R.color.sonata_green))}
+        fuelBar=bar;body.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{bottomMargin=dp(10);marginStart=dp(4);marginEnd=dp(4)})
+        pair(metric("avg","Середня витрата","л/100 км"){show(2)},metric("instant","Миттєва витрата","л/100 км"){show(3)})
+        pair(metric("temp","Температура","°C"){show(3)},metric("volts","Напруга","В"){show(3)})
+        val diag=panel();diag.addView(textView("Діагностика двигуна",13f,ink(R.color.sonata_muted),true));diag.addView(textView("Не перевірено",19f,ink(R.color.sonata_muted),true).also{homeValues["errors"]=it}.apply{setPadding(0,dp(6),0,0)});diag.setOnClickListener{show(3)};addPanel(diag)
+        val due=panel();due.addView(textView("Наступне ТО",14f,ink(R.color.sonata_muted),true));due.addView(textView("Не задано",16f,ink(R.color.sonata_text)).also{homeValues["service"]=it}.apply{setPadding(0,dp(5),0,0)});due.addView(value("due",36f),LinearLayout.LayoutParams(-1,dp(44)));due.addView(textView("км",12f,ink(R.color.sonata_muted)));due.setOnClickListener{show(1)};addPanel(due)
+        label("Паливо й запас ходу — оцінки. Поза з’єднанням показані останні дані.",12f)
+        button("Підключення OBD2"){show(3)}
+        updateHome()
+    }
+    private fun updateHome(){
+        fun set(k:String,v:Double?,d:Int=1){homeValues[k]?.text=fmt(v,d)}
+        set("odo",st.odo(),0);set("range",st.range(),0);set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
+        val speed=st.n("speed");val rate=st.n("rate")
+        set("instant",if(st.connected() && speed!=null && speed>0 && rate!=null)rate*100/speed else null)
+        val percent=st.fuel()?.let{100*it/st.cap()};val gasColor=when{percent==null->ink(R.color.sonata_muted);percent<10->ink(R.color.sonata_red);percent<25->ink(R.color.sonata_amber);else->ink(R.color.sonata_green)}
+        fuelBar?.progress=(percent?:0.0).toInt();fuelBar?.progressTintList=ColorStateList.valueOf(gasColor)
+        homeValues["status"]?.apply{text=if(st.connected())"● OBD2 підключено" else "○ OBD2 офлайн · останні дані";setTextColor(if(st.connected())ink(R.color.sonata_green) else ink(R.color.sonata_muted))}
+        val valid=st.b("dtcValid");val error=valid&&st.s("dtc").isNotEmpty()
+        homeValues["errors"]?.apply{text=if(!valid)"Помилки не перевірено" else if(error)"Виявлено: "+st.s("dtc") else "Без помилок двигуна";setTextColor(if(!valid)ink(R.color.sonata_muted) else if(error)ink(R.color.sonata_red) else ink(R.color.sonata_green))}
+        val due=st.dueKm();set("due",due,0)
+        val next=st.nextServices().filter{st.kmLeft(it)!=null}.minByOrNull{st.kmLeft(it)?:Double.MAX_VALUE}
+        homeValues["service"]?.text=next?.optString("name")?:"Не задано"
+        homeValues["due"]?.setTextColor(if(due!=null&&due<=0)ink(R.color.sonata_red) else if(due!=null&&due<1000)ink(R.color.sonata_amber) else ink(R.color.sonata_text))
+    }
     private fun odoDialog()=edit("Поточний одометр",listOf("Пробіг (км)" to (st.odo()?.toString()?:""))){v->val x=num(v[0]);if(x==null)false else{st.number("odo",x);true}}
     private fun maintenance(){
         label("Сервісна книжка",23f)
@@ -160,7 +231,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha02 · Дані локальні")
+        label("Версія 1.0.0-alpha03 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){

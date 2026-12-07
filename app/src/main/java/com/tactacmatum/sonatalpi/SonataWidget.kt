@@ -16,20 +16,48 @@ import android.content.pm.PackageManager
 
 class SonataWidget:AppWidgetProvider(){
     override fun onUpdate(c:Context,m:AppWidgetManager,ids:IntArray){refresh(c)}
+    override fun onAppWidgetOptionsChanged(c:Context,m:AppWidgetManager,id:Int,options:android.os.Bundle){refresh(c)}
     companion object {
         fun refresh(c:Context){
             val st=Store(c);val m=AppWidgetManager.getInstance(c)
-            val rv=RemoteViews(c.packageName,R.layout.widget)
-            rv.setTextViewText(R.id.w_range,Store.fmt(st.range(),0));rv.setTextViewText(R.id.w_fuel,Store.fmt(st.fuel(),1))
-            rv.setTextViewText(R.id.w_avg,Store.fmt(st.avg(),1));rv.setTextViewText(R.id.w_due,Store.fmt(st.dueKm(),0))
-            val due=st.dueKm()
-            rv.setTextColor(R.id.w_due,if(due!=null && due<=0) Color.parseColor("#FF6961") else if(due!=null && due<1000)Color.parseColor("#F6B957") else Color.WHITE)
-            val fuel=st.fuel();rv.setProgressBar(R.id.w_bar,100,if(fuel==null)0 else (100*fuel/st.cap()).toInt(),false)
-            val err=if(!st.b("dtcValid"))"DTC —" else if(st.s("dtc").isEmpty())"DTC 0" else "DTC !"
-            val status=if(st.connected())"OBD • $err" else "OBD офлайн • останні дані"
-            rv.setTextViewText(R.id.w_status,"$status  ·  ${Store.fmt(st.n("temp"),0)}°  ·  ${Store.fmt(st.n("volts"))} В")
-            rv.setOnClickPendingIntent(R.id.widget_root,Store.intent(c))
-            m.updateAppWidget(ComponentName(c,SonataWidget::class.java),rv)
+            val ids=m.getAppWidgetIds(ComponentName(c,SonataWidget::class.java))
+            val green=c.getColor(R.color.sonata_green);val red=c.getColor(R.color.sonata_red);val amber=c.getColor(R.color.sonata_amber);val muted=c.getColor(R.color.sonata_muted);val fg=c.getColor(R.color.sonata_text)
+            val fuel=st.fuel();val pct=fuel?.let{(100*it/st.cap()).toInt()}?:0
+            val fuelColor=if(fuel==null)muted else if(pct<10)red else if(pct<25)amber else green
+            val due=st.dueKm();val valid=st.b("dtcValid");val errors=valid&&st.s("dtc").isNotEmpty()
+            for(id in ids){
+                val opts=m.getAppWidgetOptions(id)
+                val height=opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,80).takeIf{it>0}?:80
+                val width=opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,300).takeIf{it>0}?:300
+                val scale=c.resources.displayMetrics.scaledDensity/c.resources.displayMetrics.density
+                val h=height/scale
+                val compact=h<78
+                val tiny=h<60
+                val showUnits=!compact
+                val showHeader=!tiny
+                val showFooter=!tiny
+                val numSize=minOf(if(h>=94)36f else if(h>=82)32f else if(h>=68)29f else if(h>=60)25f else 24f,(width/4f-5f)/2.6f/scale).coerceAtLeast(17f)
+                val rv=RemoteViews(c.packageName,R.layout.widget)
+                fun size(view:Int,n:Float){rv.setTextViewTextSize(view,android.util.TypedValue.COMPLEX_UNIT_SP,n)}
+                val columns=listOf(Triple(R.id.w_range,R.id.l_range,R.id.u_range),Triple(R.id.w_fuel,R.id.l_fuel,R.id.u_fuel),Triple(R.id.w_avg,R.id.l_avg,R.id.u_avg),Triple(R.id.w_due,R.id.l_due,R.id.u_due))
+                columns.forEach{(v,l,u)->size(v,numSize);size(l,if(compact)10f else 11f);size(u,10f);rv.setViewVisibility(u,if(showUnits)android.view.View.VISIBLE else android.view.View.GONE)}
+                rv.setViewVisibility(R.id.w_header,if(showHeader)android.view.View.VISIBLE else android.view.View.GONE)
+                rv.setViewVisibility(R.id.w_footer,if(showFooter)android.view.View.VISIBLE else android.view.View.GONE)
+                val captions=if(showUnits)listOf("Запас ходу","Залишок","Витрата","До ТО") else listOf("Запас · км","Газ · л","л/100 км","ТО · км")
+                columns.forEachIndexed{i,(_,l,_)->rv.setTextViewText(l,captions[i])}
+                rv.setTextViewText(R.id.w_range,Store.fmt(st.range(),0));rv.setTextViewText(R.id.w_fuel,Store.fmt(fuel,1));rv.setTextViewText(R.id.w_avg,Store.fmt(st.avg(),1));rv.setTextViewText(R.id.w_due,Store.fmt(due,0))
+                rv.setTextColor(R.id.w_due,if(due!=null && due<=0)red else if(due!=null && due<1000)amber else fg)
+                rv.setProgressBar(R.id.w_bar,100,pct,false)
+                listOf(R.id.w_bar,R.id.w_bar_amber,R.id.w_bar_red).forEach{barId->rv.setProgressBar(barId,100,pct,false);rv.setViewVisibility(barId,if(barId==(if(fuelColor==red)R.id.w_bar_red else if(fuelColor==amber)R.id.w_bar_amber else R.id.w_bar))android.view.View.VISIBLE else android.view.View.GONE)}
+                rv.setTextViewText(R.id.w_status,if(!valid)"Не перевірено" else if(errors)"Помилки" else "Без помилок")
+                rv.setTextColor(R.id.w_status,if(!valid)muted else if(errors)red else green)
+                rv.setTextViewText(R.id.w_temp,Store.fmt(st.n("temp"),0)+"°");rv.setTextViewText(R.id.w_volt,Store.fmt(st.n("volts"))+" В")
+                rv.setInt(R.id.w_bt,"setColorFilter",if(st.connected())green else muted)
+                rv.setInt(R.id.w_check,"setColorFilter",if(!valid)muted else if(errors)red else green)
+                rv.setContentDescription(R.id.w_bt,if(st.connected())"OBD2 підключено" else "OBD2 відключено; останні дані")
+                rv.setOnClickPendingIntent(R.id.widget_root,Store.intent(c))
+                m.updateAppWidget(id,rv)
+            }
         }
     }
 }
