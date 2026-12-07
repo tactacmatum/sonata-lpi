@@ -60,7 +60,7 @@ class MainActivity:Activity(){
         window.statusBarColor=ink(R.color.sonata_bg);window.navigationBarColor=ink(R.color.sonata_bg)
         val light=(resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)!=android.content.res.Configuration.UI_MODE_NIGHT_YES
         window.decorView.systemUiVisibility=if(light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
-        when(page){0->home();1->maintenance();2->gas();3->obd();4->settings()}
+        when(page){0->home();1->maintenance();2->gas();3->obd();4->settings();5->dtcJournal();6->fillJournal()}
     }
     private fun label(s:String,size:Float=16f):TextView{
         val t=textView(s,size,ink(R.color.sonata_text)).apply{setPadding(dp(4),dp(8),dp(4),dp(8))}
@@ -195,6 +195,7 @@ class MainActivity:Activity(){
             c.addView(textView("${fmt(price,2)} грн/л · "+if(o.optBoolean("full"))"Повна заправка" else "Часткова заправка",14f,ink(R.color.sonata_muted)))
             if(o.has("odo"))c.addView(textView("Пробіг: ${fmt(o.optDouble("odo"),0)} км",14f,ink(R.color.sonata_muted)))
             if(o.optString("note").isNotBlank())c.addView(textView(o.optString("note"),14f,ink(R.color.sonata_text)))
+            addPanel(c)
             c.setOnLongClickListener{
                 AlertDialog.Builder(this).setMessage("Видалити запис? Розрахунковий залишок газу автоматично не зміниться.").setNegativeButton("Ні",null).setPositiveButton("Так"){_,_->st.delete("fills",i);fillJournal()}.show();true
             }
