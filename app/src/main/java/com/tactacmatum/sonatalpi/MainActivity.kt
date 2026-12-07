@@ -35,7 +35,7 @@ class MainActivity:Activity(){
     private fun show(page:Int){
         tab=page;live=null
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(10),dp(14),dp(8));setBackgroundColor(Color.parseColor("#121619"))}
-        root.addView(TextView(this).apply{text="SONATA  LPI";textSize=25f;setTextColor(Color.WHITE);setTypeface(android.graphics.Typeface.DEFAULT,1);setPadding(0,dp(6),0,dp(12))})
+        root.addView(TextView(this).apply{text="SONATA  LPI";textSize=25f;setTextColor(Color.WHITE);setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);setPadding(0,dp(6),0,dp(12))})
         val nav=HorizontalScrollView(this);val row=LinearLayout(this)
         listOf("Авто","ТО","Газ","OBD2","Опції").forEachIndexed{i,s->row.addView(Button(this).apply{text=s;isAllCaps=false;alpha=if(page==i)1f else .65f;setOnClickListener{show(i)}})}
         nav.addView(row);root.addView(nav)
