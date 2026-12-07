@@ -58,12 +58,13 @@ class DriveActivity:Activity(),LocationListener{
     private fun hasFine()=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
     private fun hasLocation()=hasFine()||checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
     private fun enabled(provider:String)=runCatching{lm.isProviderEnabled(provider)}.getOrDefault(false)
+    private fun locationEnabled()=if(Build.VERSION.SDK_INT>=28)lm.isLocationEnabled else enabled(LocationManager.GPS_PROVIDER)||enabled(LocationManager.NETWORK_PROVIDER)
     private fun age(l:Location)=SystemClock.elapsedRealtime()-l.elapsedRealtimeNanos/1000000L
     private fun freshFix()=fix?.takeIf{age(it) in 0L..30000L}
     private fun recenter(){
         selected=null;lastLoaded="";revision++;follow=true;centered=false
         freshFix()?.let{map.controller.setZoom(16.0);map.controller.setCenter(GeoPoint(it.latitude,it.longitude));centered=true}
-        if(!hasLocation()||!lm.isLocationEnabled)requestGps() else startGps()
+        if(!hasLocation()||!locationEnabled())requestGps() else startGps()
     }
     private var follow=true
     private var centered=false
@@ -237,13 +238,13 @@ class DriveActivity:Activity(),LocationListener{
     private fun requestGps(){
         if(!hasLocation()){
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),93)
-        }else if(!lm.isLocationEnabled){
+        }else if(!locationEnabled()){
             AlertDialog.Builder(this).setTitle("Геолокація вимкнена").setMessage("Увімкніть місцеположення телефона, щоб знайти автомобіль на карті.")
                 .setNegativeButton("Скасувати",null).setPositiveButton("Налаштування"){_,_->startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))}.show()
         }else startGps()
     }
     private fun startGps(){
-        if(!hasLocation()||!lm.isLocationEnabled)return
+        if(!hasLocation()||!locationEnabled())return
         if(gpsStarted)return
         val providers=mutableListOf<String>()
         if(hasFine()&&enabled(LocationManager.GPS_PROVIDER))providers.add(LocationManager.GPS_PROVIDER)
@@ -311,7 +312,7 @@ class DriveActivity:Activity(),LocationListener{
         summary.text=when{
             selected!=null->"Збережений трек"
             !hasLocation()->"Надати дозвіл GPS"
-            !lm.isLocationEnabled->"Увімкнути геолокацію"
+            !locationEnabled()->"Увімкнути геолокацію"
             fresh->(if(satFix)"GPS" else "Місцеположення")+(if(TrackService.active)" · запис" else "")+" · ±"+loc!!.accuracy.toInt()+" м"
             !hasFine()->"Потрібна точна геолокація"
             else->"Пошук GPS · "+usedSatellites+"/"+satelliteCount+" супутників"
