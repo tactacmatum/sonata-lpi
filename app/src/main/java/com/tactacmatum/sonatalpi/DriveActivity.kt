@@ -44,6 +44,27 @@ class DriveActivity:Activity(),LocationListener{
     private lateinit var marker:Marker
     private lateinit var lm:LocationManager
     private var fix:Location?=null
+    private var satelliteCount=0
+    private var usedSatellites=0
+    private var gnssRegistered=false
+    private var gpsStarted=false
+    private val gnss=object:GnssStatus.Callback(){
+        override fun onSatelliteStatusChanged(state:GnssStatus){
+            satelliteCount=state.satelliteCount
+            usedSatellites=(0 until state.satelliteCount).count{state.usedInFix(it)}
+        }
+        override fun onStopped(){satelliteCount=0;usedSatellites=0}
+    }
+    private fun hasFine()=checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+    private fun hasLocation()=hasFine()||checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
+    private fun enabled(provider:String)=runCatching{lm.isProviderEnabled(provider)}.getOrDefault(false)
+    private fun age(l:Location)=SystemClock.elapsedRealtime()-l.elapsedRealtimeNanos/1000000L
+    private fun freshFix()=fix?.takeIf{age(it) in 0L..30000L}
+    private fun recenter(){
+        selected=null;lastLoaded="";revision++;follow=true;centered=false
+        freshFix()?.let{map.controller.setZoom(16.0);map.controller.setCenter(GeoPoint(it.latitude,it.longitude));centered=true}
+        if(!hasLocation()||!lm.isLocationEnabled)requestGps() else startGps()
+    }
     private var follow=true
     private var centered=false
     private var trackLines=mutableListOf<Polyline>()
@@ -114,15 +135,23 @@ class DriveActivity:Activity(),LocationListener{
         cfg.osmdroidTileCache=File(cacheDir,"osm/tiles").apply{mkdirs()}
         val frame=FrameLayout(this).apply{background=bg(getColor(R.color.sonata_card),14);clipToOutline=true}
         map=MapView(this).apply{setTileSource(TileSourceFactory.MAPNIK);setMultiTouchControls(true);controller.setZoom(6.0);controller.setCenter(GeoPoint(49.0,31.0))
-            if(dark)overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERT_COLORS)
+            zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
             setOnTouchListener{_,e->if(e.actionMasked==MotionEvent.ACTION_MOVE)follow=false;false}
         }
         frame.addView(map,FrameLayout.LayoutParams(-1,-1))
         marker=Marker(map).apply{setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_CENTER);title="Поточне місцеположення";setIcon(arrowIcon());setVisible(false)}
         map.overlays.add(marker)
-        summary=txt("Очікування GPS",13f,true).apply{setPadding(dp(10),dp(8),dp(10),dp(8));background=bg(getColor(R.color.sonata_card),10);setOnClickListener{requestGps()}}
+        summary=txt("Очікування GPS",13f,true).apply{setPadding(dp(10),dp(8),dp(10),dp(8));background=bg(getColor(R.color.sonata_card),10);setOnClickListener{if(hasLocation()&&!hasFine())requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),93)else requestGps()}}
         frame.addView(summary,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{setMargins(dp(8),dp(8),0,0)})
-        frame.addView(act("◎","Моє місцеположення"){selected=null;lastLoaded="";revision++;follow=true;fix?.let{map.controller.animateTo(GeoPoint(it.latitude,it.longitude))}?:requestGps()}.apply{background=bg(getColor(R.color.sonata_card),22)},FrameLayout.LayoutParams(dp(44),dp(44),Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,dp(8),dp(26))})
+        val mapControls=col().apply{gravity=Gravity.END}
+        val locate=ImageButton(this).apply{
+            setImageDrawable(locationIcon());contentDescription="Моє місцеположення — центрувати карту"
+            background=bg(getColor(R.color.sonata_card),14);scaleType=ImageView.ScaleType.CENTER;setOnClickListener{recenter()}
+        }
+        mapControls.addView(locate,LinearLayout.LayoutParams(dp(48),dp(48)).apply{bottomMargin=dp(6)})
+        mapControls.addView(act("+","Збільшити карту"){follow=false;map.controller.zoomIn()}.apply{textSize=26f;background=bg(getColor(R.color.sonata_card),12)},LinearLayout.LayoutParams(dp(48),dp(44)).apply{bottomMargin=dp(4)})
+        mapControls.addView(act("−","Зменшити карту"){follow=false;map.controller.zoomOut()}.apply{textSize=26f;background=bg(getColor(R.color.sonata_card),12)},LinearLayout.LayoutParams(dp(48),dp(44)))
+        frame.addView(mapControls,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,dp(10),dp(28))})
         frame.addView(txt("© OpenStreetMap contributors",10f,false,Color.WHITE).apply{setBackgroundColor(0xCC202020.toInt());setPadding(dp(4),dp(3),dp(4),dp(3));setOnClickListener{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.openstreetmap.org/copyright")))}},FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
         left.addView(frame,LinearLayout.LayoutParams(-1,0,1f))
         val navStats=row()
@@ -135,7 +164,7 @@ class DriveActivity:Activity(),LocationListener{
         val labels=col().apply{setPadding(dp(9),0,0,0);gravity=Gravity.CENTER_VERTICAL}
         music=txt("YouTube Music",15f,true).apply{gravity=Gravity.START or Gravity.CENTER_VERTICAL}
         artist=txt("Немає активної сесії",12f,false,muted()).apply{gravity=Gravity.START or Gravity.CENTER_VERTICAL}
-        line(labels,music,25);line(labels,artist,20);meta.addView(labels,LinearLayout.LayoutParams(0,-1,1f));line(media,meta,50)
+        line(labels,music,25);line(labels,artist,20);labels.setOnClickListener{musicOptions()};cover.setOnClickListener{musicOptions()};meta.addView(labels,LinearLayout.LayoutParams(0,-1,1f));line(media,meta,50)
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progressTintList=ColorStateList.valueOf(green());progressBackgroundTintList=ColorStateList.valueOf(muted())}
         line(media,progress,10)
         val controls=row()
@@ -144,11 +173,19 @@ class DriveActivity:Activity(),LocationListener{
         val pf=FrameLayout(this);play=act("▶","Відтворити або призупинити"){control(1)}.apply{textSize=21f;setTextColor(Color.rgb(28,28,28));background=bg(Color.WHITE,100)}
         pf.addView(play,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER));slot(controls,pf)
         slot(controls,act("|▶","Наступна композиція"){control(2)}.apply{textSize=21f})
-        slot(controls,act("☷","Відкрити YouTube Music"){openMusic()}.apply{textSize=21f})
+        slot(controls,act("☷","Медіасесія YouTube Music"){musicOptions()}.apply{textSize=21f})
         line(media,controls,46);right.addView(media,LinearLayout.LayoutParams(-1,-2))
         if(land)right.addView(View(this),LinearLayout.LayoutParams(-1,0,1f))
         val nav=row();slot(nav,act("▧ Навігація","Пункт призначення"){destination(false)}.apply{setTextColor(green())});slot(nav,act("Waze ↗","Відкрити Waze"){destination(true)});slot(nav,act("Авто","Повернутися до авто"){finish()});line(root,nav,44)
         requestGps()
+    }
+    private fun locationIcon():android.graphics.drawable.BitmapDrawable{
+        val n=dp(28);val b=Bitmap.createBitmap(n,n,Bitmap.Config.ARGB_8888);val c=Canvas(b)
+        val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=green();strokeWidth=dp(2).toFloat();strokeCap=Paint.Cap.ROUND;style=Paint.Style.STROKE}
+        val mid=n/2f;val r=n*.32f;c.drawCircle(mid,mid,r,p)
+        c.drawLine(mid,0f,mid,mid-r,p);c.drawLine(mid,mid+r,mid,n.toFloat(),p);c.drawLine(0f,mid,mid-r,mid,p);c.drawLine(mid+r,mid,n.toFloat(),mid,p)
+        p.style=Paint.Style.FILL;c.drawCircle(mid,mid,n*.13f,p)
+        return android.graphics.drawable.BitmapDrawable(resources,b)
     }
     private fun arrowIcon():android.graphics.drawable.BitmapDrawable{
         val n=dp(34);val b=Bitmap.createBitmap(n,n,Bitmap.Config.ARGB_8888);val c=Canvas(b);val p=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -157,6 +194,19 @@ class DriveActivity:Activity(),LocationListener{
         return android.graphics.drawable.BitmapDrawable(resources,b)
     }
     private fun openMusic(){val i=packageManager.getLaunchIntentForPackage("com.google.android.apps.youtube.music");if(i!=null)startActivity(i)else toast("Встановіть YouTube Music")}
+    private fun musicOptions(){
+        if(!MusicAccess.allowed(this)){
+            AlertDialog.Builder(this).setTitle("Доступ до YouTube Music").setMessage("Для назви треку, обкладинки та керування потрібен системний доступ до сповіщень Sonata LPI. Застосунок використовує лише медіасесію YouTube Music.")
+                .setNegativeButton("Скасувати",null).setPositiveButton("Надати доступ"){_,_->startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}.show()
+        }else{
+            MusicAccess.reconnect(this)
+            AlertDialog.Builder(this).setTitle("YouTube Music").setItems(arrayOf("Оновити підключення","Відкрити YouTube Music","Дозволи медіа")){_,i->when(i){
+                0->{MusicAccess.reconnect(this);update();if(MusicAccess.controller(this)==null)toast("Запустіть композицію в YouTube Music та поверніться до карти")}
+                1->openMusic()
+                2->startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }}.show()
+        }
+    }
     private fun options(){
         val items=arrayOf(if(TrackService.active)"Завершити запис" else "Почати запис","Історія маршрутів / GPX","Поточний трек","Статистика запису","Офлайн-карти · OsmAnd","Доступ до керування музикою","Відкрити YouTube Music")
         AlertDialog.Builder(this).setItems(items){_,i->when(i){
@@ -176,26 +226,50 @@ class DriveActivity:Activity(),LocationListener{
         if(!waze)d.setNeutralButton("OsmAnd"){_,_->get()?.let{openOsm("geo:0,0?q="+Uri.encode(it))}}
         d.show()
     }
-    override fun onResume(){super.onResume();map.onResume();startGps();handler.post(tick)}
-    override fun onPause(){handler.removeCallbacks(tick);runCatching{lm.removeUpdates(this)};map.onPause();super.onPause()}
-    override fun onDestroy(){alive=false;revision++;map.onDetach();super.onDestroy()}
+    override fun onResume(){super.onResume();map.onResume();startGps();MusicAccess.reconnect(this);handler.removeCallbacks(tick);handler.post(tick)}
+    override fun onPause(){handler.removeCallbacks(tick);stopGps();map.onPause();super.onPause()}
+    override fun onDestroy(){alive=false;revision++;stopGps();map.onDetach();super.onDestroy()}
+    private fun stopGps(){
+        runCatching{lm.removeUpdates(this)}
+        if(gnssRegistered)runCatching{lm.unregisterGnssStatusCallback(gnss)}
+        gnssRegistered=false;gpsStarted=false
+    }
     private fun requestGps(){
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),93)else startGps()
+        if(!hasLocation()){
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),93)
+        }else if(!lm.isLocationEnabled){
+            AlertDialog.Builder(this).setTitle("Геолокація вимкнена").setMessage("Увімкніть місцеположення телефона, щоб знайти автомобіль на карті.")
+                .setNegativeButton("Скасувати",null).setPositiveButton("Налаштування"){_,_->startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))}.show()
+        }else startGps()
     }
     private fun startGps(){
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED)return
-        runCatching{lm.removeUpdates(this);lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,0f,this,Looper.getMainLooper())}
+        if(!hasLocation()||!lm.isLocationEnabled)return
+        if(gpsStarted)return
+        val providers=mutableListOf<String>()
+        if(hasFine()&&enabled(LocationManager.GPS_PROVIDER))providers.add(LocationManager.GPS_PROVIDER)
+        if(enabled(LocationManager.NETWORK_PROVIDER))providers.add(LocationManager.NETWORK_PROVIDER)
+        if(Build.VERSION.SDK_INT>=31&&enabled("fused"))providers.add("fused")
+        for(provider in providers.distinct()){
+            runCatching{lm.requestLocationUpdates(provider,1000L,0f,this,Looper.getMainLooper());gpsStarted=true}
+            runCatching{lm.getLastKnownLocation(provider)}.getOrNull()?.takeIf{age(it) in 0L..30000L}?.let{onLocationChanged(it)}
+            if(Build.VERSION.SDK_INT>=30)runCatching{
+                lm.getCurrentLocation(provider,null,mainExecutor){l->if(alive&&gpsStarted&&l!=null)onLocationChanged(l)}
+            }
+        }
+        if(hasFine()&&enabled(LocationManager.GPS_PROVIDER)&&!gnssRegistered)gnssRegistered=runCatching{lm.registerGnssStatusCallback(gnss,handler)}.getOrDefault(false)
     }
     override fun onLocationChanged(l:Location){
         @Suppress("DEPRECATION") val mock=l.isFromMockProvider
-        if(mock||!l.hasAccuracy()||l.accuracy>60f||SystemClock.elapsedRealtime()-l.elapsedRealtimeNanos/1000000L !in 0L..6000L)return
-        fix=l;marker.position=GeoPoint(l.latitude,l.longitude);marker.setVisible(true)
-        if(l.hasBearing())marker.rotation= -l.bearing
-        if(follow&&selected==null){if(!centered){map.controller.setZoom(16.0);centered=true};map.controller.setCenter(marker.position)}
+        if(mock||!l.hasAccuracy()||!l.accuracy.isFinite()||l.accuracy<=0f||age(l) !in 0L..30000L)return
+        val prev=freshFix()
+        if(prev!=null&&(l.elapsedRealtimeNanos<prev.elapsedRealtimeNanos||(age(prev)<10000L&&l.accuracy>prev.accuracy*2)))return
+        fix=l;marker.position=GeoPoint(l.latitude,l.longitude);marker.setVisible(selected==null)
+        marker.rotation=if(l.hasBearing())-l.bearing else 0f
+        if(follow&&selected==null){if(!centered){map.controller.setZoom(if(l.accuracy>500f)13.0 else 16.0);centered=true};map.controller.setCenter(marker.position)}
         map.invalidate()
     }
-    override fun onProviderEnabled(provider:String){}
-    override fun onProviderDisabled(provider:String){fix=null;marker.setVisible(false);map.invalidate()}
+    override fun onProviderEnabled(provider:String){stopGps();startGps()}
+    override fun onProviderDisabled(provider:String){stopGps();startGps()}
     @Deprecated("Legacy callback") override fun onStatusChanged(provider:String?,status:Int,extras:Bundle?){}
     private fun startTrack(){
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
@@ -205,7 +279,7 @@ class DriveActivity:Activity(),LocationListener{
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED){if(requestCode==91)startTrack();if(requestCode==93)startGps()}
+        if(requestCode==91&&hasFine())startTrack();if(requestCode==93){stopGps();if(hasLocation())startGps()else toast("Надайте дозвіл на місцеположення") }
     }
     private fun launchWaze(q:String){
         val url="https://waze.com/ul?q="+Uri.encode(q)+"&navigate=yes"
@@ -222,23 +296,32 @@ class DriveActivity:Activity(),LocationListener{
         try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=net.osmand")))}catch(_:Exception){toast("Встановіть OsmAnd для офлайн-карт")}
     }
     private fun control(i:Int){
-        val c=MusicAccess.controller(this)?:run{toast("Увімкніть YouTube Music та надайте доступ до сповіщень");return}
+        val c=MusicAccess.controller(this)?:run{musicOptions();return}
         try{when(i){0->c.transportControls.skipToPrevious();1->if(c.playbackState?.state==PlaybackState.STATE_PLAYING)c.transportControls.pause()else c.transportControls.play();2->c.transportControls.skipToNext()}}catch(_:Exception){toast("Команда недоступна")}
     }
     private fun update(){
         val p=Tracks.prefs(this)
         val connected=st.connected();speed.text=Store.fmt(if(connected)st.n("speed") else null,0);range.text=Store.fmt(st.range(),0)
         obd.text=if(connected)"● OBD2" else "○ OBD2";obd.setTextColor(if(connected)green()else muted())
-        val loc=fix;val fresh=loc!=null&&SystemClock.elapsedRealtime()-loc.elapsedRealtimeNanos/1000000L in 0L..6000L
-        status.text=if(fresh)"GPS ●" else "GPS ○";status.setTextColor(if(fresh)green()else muted())
+        val loc=freshFix();val fresh=loc!=null
+        val satFix=fresh&&loc?.provider==LocationManager.GPS_PROVIDER
+        status.text=if(satFix)"GPS ●" else "GPS "+usedSatellites+"/"+satelliteCount
+        status.setTextColor(if(satFix)green()else muted())
         marker.setVisible(fresh&&selected==null);map.invalidate()
-        summary.text=when{selected!=null->"Збережений трек";TrackService.active->"● Запис маршруту";fresh->"GPS · ±${loc!!.accuracy.toInt()} м";else->"Очікування GPS"}
+        summary.text=when{
+            selected!=null->"Збережений трек"
+            !hasLocation()->"Надати дозвіл GPS"
+            !lm.isLocationEnabled->"Увімкнути геолокацію"
+            fresh->(if(satFix)"GPS" else "Місцеположення")+(if(TrackService.active)" · запис" else "")+" · ±"+loc!!.accuracy.toInt()+" м"
+            !hasFine()->"Потрібна точна геолокація"
+            else->"Пошук GPS · "+usedSatellites+"/"+satelliteCount+" супутників"
+        }
         val file=selected?:p.getString("file",null)?.let{File(Tracks.dir(this),it)}
         if(file!=null&&file.isFile&&!loading&&(file.path!=lastLoaded||file.length()!=lastSize))loadTrack(file)
         val controller=MusicAccess.controller(this);val m=controller?.metadata
-        music.text=m?.getString(MediaMetadata.METADATA_KEY_TITLE)?:"YouTube Music"
-        artist.text=m?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.let{it+" · YouTube Music"}?:"Немає активної сесії"
-        cover.setImageBitmap(m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)?:m?.getBitmap(MediaMetadata.METADATA_KEY_ART))
+        music.text=m?.getString(MediaMetadata.METADATA_KEY_TITLE)?:m?.description?.title?.toString()?:"YouTube Music"
+        artist.text=m?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.let{it+" · YouTube Music"}?:m?.description?.subtitle?.toString()?:when{!MusicAccess.allowed(this)->"Натисніть, щоб надати доступ";!MusicAccess.connected()&&controller==null->"Підключення медіасесії";controller==null->"Запустіть композицію";else->"YouTube Music"}
+        cover.setImageBitmap(m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)?:m?.getBitmap(MediaMetadata.METADATA_KEY_ART)?:m?.description?.iconBitmap)
         val state=controller?.playbackState;val playing=state?.state==PlaybackState.STATE_PLAYING
         play.text=if(playing)"Ⅱ" else "▶"
         val duration=m?.getLong(MediaMetadata.METADATA_KEY_DURATION)?:0L
