@@ -154,11 +154,7 @@ class MainActivity:Activity(){
     private fun gas(){
         label("Газ та поїздки",23f)
         label("Балон 85 л · розрахункова місткість ${fmt(st.cap(),0)} л\nЗалишок ${fmt(st.fuel())} л · запас ${fmt(st.range(),0)} км\nСередня ${fmt(st.avg())} л/100 км")
-        button("Додати заправку"){
-            edit("Заправка",listOf("Літри" to "","Ціна грн/л" to "","Повна заправка? 1 = так, 0 = ні" to "0","АЗС (необов’язково)" to "","Примітка (необов’язково)" to "")){v->
-                val l=num(v[0]);val p=num(v[1]);if(l==null||l<=0||l>85||p==null||p<=0||v[2] !in listOf("0","1"))false else{st.fill(l,p,v[2]=="1",v[3].trim(),v[4].trim());true}
-            }
-        }
+        button("Додати заправку"){addFill()}
         button("Калібрувати залишок і витрату"){
             edit("Розрахункові параметри",listOf("Залишок газу, л" to (st.fuel()?.toString()?:""),"Середня витрата, л/100 км" to (st.avg()?.toString()?:""))){v->
                 val f=num(v[0]);val a=num(v[1]);if(f==null||f>st.cap()||a==null||a<=0)false else{st.number("fuel",f);st.number("avg",a);true}
@@ -168,10 +164,18 @@ class MainActivity:Activity(){
         label("Поїздки",19f)
         history("trips"){o->"${o.optString("date").replace('T',' ').take(16)} · ${fmt(o.optDouble("km"))} км · ${fmt(o.optDouble("fuel"))} л"}
     }
+    private fun addFill(){
+        edit("Заправка",listOf("Літри" to "","Пробіг на одометрі, км" to (st.odo()?.let{fmt(it,0)}?:""),"Ціна грн/л" to "","Повна заправка? 1 = так, 0 = ні" to "0","АЗС (необов’язково)" to "","Примітка (необов’язково)" to "")){v->
+            val l=num(v[0]);val od=num(v[1]);val price=num(v[2])
+            if(l==null||l<=0||l>85||price==null||price<=0||v[3] !in listOf("0","1")||(v[1].isNotBlank()&&od==null))false
+            else{st.fill(l,price,v[3]=="1",v[4].trim(),v[5].trim(),od);true}
+        }
+    }
     private fun fillJournal(){
         tab=6;live=null;body.removeAllViews()
         label("Журнал заправок",25f)
         button("Назад до газу"){show(2)}
+        button("Додати заправку"){addFill()}
         val a=st.rows("fills")
         var litres=0.0;var cost=0.0;var monthLitres=0.0;var monthCost=0.0
         val month=java.time.YearMonth.now().toString()
@@ -193,7 +197,23 @@ class MainActivity:Activity(){
             val l=o.optDouble("litres");val price=o.optDouble("price")
             c.addView(textView("${fmt(l)} л     ${fmt(l*price,2)} грн",23f,ink(R.color.sonata_green),true))
             c.addView(textView("${fmt(price,2)} грн/л · "+if(o.optBoolean("full"))"Повна заправка" else "Часткова заправка",14f,ink(R.color.sonata_muted)))
-            if(o.has("odo"))c.addView(textView("Пробіг: ${fmt(o.optDouble("odo"),0)} км",14f,ink(R.color.sonata_muted)))
+            val od=o.optDouble("odo").takeIf{it.isFinite()&&it>=0}
+            val previous=if(i>0)a.optJSONObject(i-1)?.optDouble("odo")?.takeIf{it.isFinite()&&it>=0}else null
+            val km=if(od!=null&&previous!=null&&od>=previous)od-previous else null
+            c.addView(textView("Пробіг: ${fmt(od,0)} км · Від заправки: ${fmt(km,0)} км",14f,ink(R.color.sonata_muted)))
+            if(o.optBoolean("full")&&od!=null){
+                var used=l
+                for(j in i-1 downTo 0){
+                    val old=a.optJSONObject(j)?:break
+                    if(old.optBoolean("full")){
+                        val oldOdo=old.optDouble("odo")
+                        if(oldOdo.isFinite()&&oldOdo>=0&&od>oldOdo&&used.isFinite()&&used>0)c.addView(textView("Від повної до повної: ${fmt(od-oldOdo,0)} км · ${fmt(used*100/(od-oldOdo))} л/100 км",14f,ink(R.color.sonata_muted)))
+                        break
+                    }
+                    val added=old.optDouble("litres");if(!added.isFinite()||added<=0)break
+                    used+=added
+                }
+            }
             if(o.optString("note").isNotBlank())c.addView(textView(o.optString("note"),14f,ink(R.color.sonata_text)))
             addPanel(c)
             c.setOnLongClickListener{
@@ -304,7 +324,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha06 · Дані локальні")
+        label("Версія 1.0.0-alpha07 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
