@@ -39,8 +39,8 @@ class Store(val c: Context) {
         val a=JSONArray();existing.sortedWith(compareBy<JSONObject>{it.optString("date")}.thenBy{it.optDouble("odo",0.0)}).forEach{a.put(it)}
         put("service",a.toString());added
     }
-    fun nextServices():List<JSONObject> = serviceRows().groupBy{it.optString("name").trim().lowercase(Locale.ROOT)}.values.map{group->group.maxWithOrNull(compareBy<JSONObject>{it.optString("date")}.thenBy{it.optDouble("odo",0.0)})!!}
-    fun kmLeft(o:JSONObject):Double? = odo()?.let { now -> val interval=o.optDouble("interval",0.0); if(interval>0 && o.has("odo")) o.optDouble("odo")+interval-now else null }
+    fun nextServices():List<JSONObject> = ServicePlan.scheduled(serviceRows())
+    fun kmLeft(o:JSONObject):Double? = odo()?.let { now -> val interval=o.optDouble("interval",0.0); if(interval>0 && o.has("odo") && now>=o.optDouble("odo")) o.optDouble("odo")+interval-now else null }
     fun daysLeft(o:JSONObject):Long? = runCatching { val months=o.optLong("months",0); if(months<=0) null else java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(o.getString("date")).plusMonths(months)) }.getOrNull()
     fun dueKm() = nextServices().mapNotNull{kmLeft(it)}.minOrNull()
     fun dueText(o:JSONObject):String = listOfNotNull(kmLeft(o)?.let { if(it<0) "прострочено ${fmt(-it,0)} км" else "${fmt(it,0)} км" },daysLeft(o)?.let{if(it<0) "прострочено ${-it} дн." else "$it дн."}).joinToString(" · ").ifEmpty{"Без інтервалу"}
