@@ -16,6 +16,7 @@ import android.view.*
 import android.widget.*
 import androidx.work.*
 import org.json.JSONObject
+import org.json.JSONArray
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
@@ -75,7 +76,10 @@ class MainActivity:Activity(){
     private fun num(s:String)=s.trim().replace(',','.').toDoubleOrNull()?.takeIf{it.isFinite() && it>=0}
     private fun edit(title:String,fields:List<Pair<String,String>>,save:(List<String>)->Boolean){
         val l=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(4),dp(20),dp(4))}
-        val inputs=fields.map{(hint,value)->EditText(this).apply{this.hint=hint;setText(value);setSingleLine(true);inputType=InputType.TYPE_CLASS_TEXT;l.addView(this)}}
+        val inputs=fields.map{(hint,value)->
+            l.addView(textView(hint,13f,ink(R.color.sonata_muted)).apply{setPadding(dp(4),dp(8),dp(4),0)})
+            EditText(this).apply{this.hint=hint;setText(value);setSingleLine(true);inputType=InputType.TYPE_CLASS_TEXT;l.addView(this)}
+        }
         val scroll=ScrollView(this);scroll.addView(l)
         val d=AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("Скасувати",null).setPositiveButton("Зберегти",null).create()
         d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{if(save(inputs.map{it.text.toString()})){d.dismiss();refresh()}else toast("Перевірте введені значення")}}
@@ -136,20 +140,76 @@ class MainActivity:Activity(){
     private fun maintenance(){
         label("Сервісна книжка",23f)
         label("Нагадування за пробігом та датою. Інтервали встановлюються за регламентом вашого автомобіля.")
-        button("Додати виконане ТО"){
-            edit("Запис ТО",listOf("Робота (наприклад, мастило двигуна)" to "","Дата РРРР-ММ-ДД" to LocalDate.now().toString(),"Пробіг, км" to (st.odo()?.toString()?:""),"Інтервал, км (0 — без)" to "0","Інтервал, місяців (0 — без)" to "0","Вартість, грн" to "0","Запчастини / примітка" to "")){v->
-                val date=runCatching{LocalDate.parse(v[1])}.getOrNull();val od=num(v[2]);val km=num(v[3]);val mo=v[4].toLongOrNull();val price=num(v[5])
-                if(v[0].isBlank()||date==null||date>LocalDate.now()||od==null||km==null||mo==null||mo !in 0L..120L||price==null) false else{
-                    st.append("service",JSONObject().put("name",v[0].trim()).put("date",date.toString()).put("odo",od).put("interval",km).put("months",mo).put("price",price).put("note",v[6]))
-                    if(st.odo()==null)st.number("odo",od)
-                    true
-                }
-            }
-        }
+        button("Додати виконане ТО"){serviceEditor()}
+        button("Експорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-to-"+LocalDate.now()+".json"),61)}
+        button("Імпорт журналу ТО"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),62)}
         label("Найближче обслуговування",19f)
         st.nextServices().sortedBy{st.kmLeft(it)?:Double.MAX_VALUE}.forEach{label(it.optString("name")+" • "+st.dueText(it))}
         label("Історія",19f)
-        history("service"){o->"${o.optString("date")} · ${o.optString("name")}\n${fmt(o.optDouble("odo"),0)} км · ${fmt(o.optDouble("price"),0)} грн\n${o.optString("note")}"}
+        history("service"){o->
+            val breakdown=if(o.has("partsCost")&&o.has("laborCost"))"\nЗапчастини: ${fmt(o.optDouble("partsCost"),2)} грн · Робота: ${fmt(o.optDouble("laborCost"),2)} грн" else ""
+            "${o.optString("date")} · ${o.optString("name")}\n${fmt(o.optDouble("odo"),0)} км · Сума: ${fmt(o.optDouble("price"),2)} грн"+breakdown+"\n"+o.optString("note")
+        }
+    }
+    private fun serviceEditor(){
+        val l=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(4),dp(20),dp(8))}
+        fun field(title:String,value:String="",numeric:Boolean=false):EditText{
+            l.addView(textView(title,13f,ink(R.color.sonata_muted)).apply{setPadding(dp(4),dp(8),dp(4),0)})
+            return EditText(this).apply{hint=title;setText(value);setSingleLine(true);inputType=if(numeric)InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_TEXT;l.addView(this)}
+        }
+        val name=field("Назва ТО")
+        val date=field("Дата (РРРР-ММ-ДД)",LocalDate.now().toString())
+        val od=field("Пробіг, км",st.odo()?.let{fmt(it,0)}?:"",true)
+        val km=field("Інтервал ТО, км (0 — без нагадування)","0",true)
+        val months=field("Інтервал ТО, місяців (0 — без нагадування)","0",true)
+        val parts=field("Запчастини, грн","0",true)
+        val labor=field("Робота, грн","0",true)
+        val total=textView("Сума: 0,00 грн",22f,ink(R.color.sonata_green),true).apply{setPadding(dp(4),dp(12),dp(4),dp(8))};l.addView(total)
+        val note=field("Запчастини / примітка")
+        val watcher=object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
+                val p=num(parts.text.toString());val w=num(labor.text.toString())
+                total.text=if(p!=null&&w!=null)"Сума: ${fmt(p+w,2)} грн" else "Сума: —"
+            }
+            override fun afterTextChanged(s:android.text.Editable?){}
+        }
+        parts.addTextChangedListener(watcher);labor.addTextChangedListener(watcher)
+        val scroll=ScrollView(this);scroll.addView(l)
+        val dialog=AlertDialog.Builder(this).setTitle("Запис ТО").setView(scroll).setNegativeButton("Скасувати",null).setPositiveButton("Зберегти",null).create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val day=runCatching{LocalDate.parse(date.text.toString().trim())}.getOrNull();val mileage=num(od.text.toString());val interval=num(km.text.toString());val mo=months.text.toString().trim().toLongOrNull()
+            val p=num(parts.text.toString());val w=num(labor.text.toString())
+            if(name.text.isBlank()||day==null||day>LocalDate.now()||mileage==null||interval==null||mo==null||mo !in 0L..120L||p==null||w==null||!(p+w).isFinite()){toast("Перевірте введені значення");return@setOnClickListener}
+            st.append("service",JSONObject().put("name",name.text.toString().trim()).put("date",day.toString()).put("odo",mileage).put("interval",interval).put("months",mo).put("partsCost",p).put("laborCost",w).put("price",p+w).put("note",note.text.toString()))
+            if(st.odo()==null)st.number("odo",mileage)
+            dialog.dismiss();refresh()
+        }}
+        dialog.show()
+    }
+    private fun importService(raw:String){
+        val obj=JSONObject(raw)
+        val rows=when(val value=obj.opt("service")){is JSONArray->value;is String->JSONArray(value);else->throw IllegalArgumentException("Файл не містить журналу ТО")}
+        val valid=mutableListOf<JSONObject>()
+        for(i in 0 until rows.length()){
+            val o=rows.getJSONObject(i)
+            val day=LocalDate.parse(o.getString("date"))
+            require(o.optString("name").isNotBlank()&&day<=LocalDate.now())
+            require(o.optDouble("odo").let{it.isFinite()&&it>=0})
+            require(o.optDouble("price").let{it.isFinite()&&it>=0})
+            require(o.optDouble("interval",0.0).let{it.isFinite()&&it>=0})
+            require(o.optLong("months",0) in 0L..120L)
+            if(o.has("partsCost")||o.has("laborCost")){
+                val p=o.getDouble("partsCost");val w=o.getDouble("laborCost")
+                require(p.isFinite()&&w.isFinite()&&p>=0&&w>=0&&(p+w).isFinite())
+                o.put("price",p+w)
+            }
+            valid.add(o)
+        }
+        AlertDialog.Builder(this).setTitle("Імпорт журналу ТО").setMessage("Записів у файлі: "+valid.size+". Наявні записи не видаляються; однакові записи пропускаються.")
+            .setNegativeButton("Скасувати",null).setPositiveButton("Об’єднати"){_,_->
+                val count=st.mergeService(valid);refresh();toast("Додано записів: "+count)
+            }.show()
     }
     private fun gas(){
         label("Газ та поїздки",23f)
@@ -324,14 +384,25 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha07 · Дані локальні")
+        label("Версія 1.0.0-alpha08 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
         super.onActivityResult(request,result,data);if(result!=RESULT_OK)return
         val uri=data?.data?:return
         try{
-            if(request==51){
+            if(request==61){
+                val json=JSONObject().put("format","sonata-service").put("version",1).put("service",st.rows("service"))
+                contentResolver.openOutputStream(uri)?.use{it.write(json.toString(2).toByteArray(Charsets.UTF_8))}?:throw java.io.IOException("Не відкрито файл")
+                toast("Журнал ТО експортовано")
+            } else if(request==62){
+                val raw=contentResolver.openInputStream(uri)?.use{input->
+                    val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
+                    while(true){val n=input.read(buf);if(n<0)break;if(out.size()+n>5*1024*1024)throw java.io.IOException("Файл завеликий");out.write(buf,0,n)}
+                    out.toString("UTF-8")
+                }?:throw java.io.IOException("Не відкрито файл")
+                importService(raw)
+            } else if(request==51){
                 val json=JSONObject();st.p.all.forEach{(k,v)->if(k !in listOf("running","connected","scan","state"))json.put(k,v)}
                 contentResolver.openOutputStream(uri)?.use{it.write(json.toString(2).toByteArray(Charsets.UTF_8))}?:throw java.io.IOException("Не відкрито файл");toast("Копію збережено")
             } else if(request==52){
