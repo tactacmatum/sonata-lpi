@@ -345,7 +345,7 @@ class MainActivity:Activity(){
             val codes=st.currentCodes(mode)
             Dtc.name(mode)+" · "+mode+": "+if(!st.dtcValid(mode))"немає підтвердженої відповіді" else if(codes.isEmpty())"кодів немає" else codes.joinToString("\n","\n"){it+" — "+Dtc.explain(it)}
         }
-        return "${st.status()}\n\n$result\n\nШвидкість: ${fmt(st.n("speed"),0)} км/год\nОберти: ${fmt(st.n("rpm"),0)} об/хв\nТемпература: ${fmt(st.n("temp"),0)} °C\nНапруга: ${fmt(st.n("volts"))} В\nРівень PID 012F: ${fmt(st.n("rawLevel"))}%\nПаливна витрата PID 015E: ${fmt(st.n("rate"))} л/год\n\n${if(st.connected())"Поточне опитування" else "Останні отримані дані"}\n\n${st.s("dtc_clear_result")}"
+        return "${st.status()}\n\n$result\n\nШвидкість: ${fmt(st.n("speed"),0)} км/год\nОберти: ${fmt(st.n("rpm"),0)} об/хв\nТемпература: ${fmt(st.n("temp"),0)} °C\nНапруга: ${fmt(st.n("volts"))} В\nРівень PID 012F: ${fmt(st.n("rawLevel"))}%\nПаливна витрата PID 015E: ${fmt(st.n("rawRate"))} л/год\n\n${if(st.connected())"Поточне опитування" else "Останні отримані дані"}\n\n${st.s("dtc_clear_result")}"
     }
     private fun dtcDate(ms:Long):String=if(ms<=0)"—" else java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
     private fun dtcJournal(){
@@ -386,12 +386,20 @@ class MainActivity:Activity(){
                 try{startService(Intent(this,ObdService::class.java).setAction("CLEAR_DTC"));toast("Запит передано. Дочекайтесь результату в OBD2.")}catch(e:Exception){toast("Не вдалося передати запит")}
             }.show()
     }
+    private fun pidReport(){
+        val ids=listOf("00","20","40","60","0D","10","03","44","51","2F","5E")
+        val report="Sonata YF 2.0 LPI · діагностика PID\nПротокол: "+st.s("pid_protocol","—")+"\n"+ids.joinToString("\n"){id->"01"+id+": "+st.s("pid_01"+id+"_reply","ще не опитано").replace('\r',' ').replace('\n',' ')}
+        AlertDialog.Builder(this).setTitle("Відповіді ELM327").setMessage(report)
+            .setNeutralButton("Копіювати"){_,_->getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("LPG PID",report));toast("Звіт скопійовано")}
+            .setPositiveButton("Закрити",null).show()
+    }
     private fun obd(){
         label("Діагностика ELM327",23f)
         button("Журнал помилок"){dtcJournal()}
         button("Повторно зчитати DTC"){if(st.connected()){st.flag("scan",true);toast("Запит передано")}else toast("Спочатку підключіть OBD2")}
         button("Скинути помилки OBD2"){confirmClear()}
         live=label(diagnostic())
+        button("Звіт підтримки PID LPG"){pidReport()}
         button("Підключити"){connect()}
         button("Відключити"){stopService(Intent(this,ObdService::class.java));st.flag("running",false);st.flag("connected",false);refresh()}
         button("Налаштування адаптера"){show(4)}
@@ -434,7 +442,7 @@ class MainActivity:Activity(){
         button("Змінити пробіг"){odoDialog()}
         button("Експорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"sonata-lpi-backup.json"),51)}
         button("Імпорт резервної копії"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),52)}
-        label("Версія 1.0.0-alpha09 · Дані локальні")
+        label("Версія 1.0.0-alpha10 · Дані локальні")
     }
     @Deprecated("Activity result API")
     override fun onActivityResult(request:Int,result:Int,data:Intent?){
