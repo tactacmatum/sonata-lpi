@@ -129,7 +129,9 @@ class ObdService:Service() {
                 var last=0L; var lastSpeed:Double?=null; var lastRate:Double?=null; var count=0; var lastScan=0L; var directSupported=true
                 st.number("tripKm",0.0);st.number("tripFuel",null);st.number("tripRateKm",0.0);st.number("tripRateFuel",0.0)
                 while(running) {
-                    val speed=e.pid("0D")?.firstOrNull()?.toDouble()
+                    val speedBytes=e.pid("0D")
+                    st.put("pid_010D_reply",e.lastRaw.trim().take(500))
+                    val speed=speedBytes?.firstOrNull()?.toDouble()
                     val rpm=e.pid("0C",2)?.let{(it[0]*256+it[1])/4.0}
                     if(speed==null && rpm==null) throw IOException("ЕБУ не відповідає на стандартні PID")
                     val map=e.pid("0B")?.firstOrNull()?.toDouble()
