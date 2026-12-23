@@ -135,7 +135,7 @@ class DriveActivity:Activity(),LocationListener{
         val left=col();val right=if(land)col().apply{setPadding(dp(10),0,0,0)}else left
         if(land){content.addView(left,LinearLayout.LayoutParams(0,-1,1.2f));content.addView(right,LinearLayout.LayoutParams(0,-1,1f))}
         else content.addView(left,LinearLayout.LayoutParams(-1,-1))
-        val gauges=row();val sp=metric("км/год · OBD2");speed=sp.second;slot(gauges,sp.first)
+        val gauges=row();val sp=metric("км/год · OBD2 / GPS");speed=sp.second;slot(gauges,sp.first)
         val sign=FrameLayout(this)
         signText=txt("—",28f,true,Color.rgb(28,28,28)).apply{
             background=GradientDrawable().apply{setColor(Color.WHITE);shape=GradientDrawable.OVAL;setStroke(dp(5),Color.rgb(218,55,59))}
@@ -372,11 +372,11 @@ class DriveActivity:Activity(),LocationListener{
         }
     }
     override fun onLocationChanged(l:Location){
-        @Suppress("DEPRECATION") val mock=l.isFromMockProvider
-        if(mock||!l.hasAccuracy()||!l.accuracy.isFinite()||l.accuracy<=0f||age(l) !in 0L..30000L)return
+        val validation=LocationGuard.validate(l,fix,maxAccuracyMetres=100f)
+        if(!validation.accepted)return
         val prev=freshFix()
-        if(prev!=null&&(l.elapsedRealtimeNanos<prev.elapsedRealtimeNanos||(age(prev)<10000L&&l.accuracy>prev.accuracy*2)))return
-        fix=l;marker.position=GeoPoint(l.latitude,l.longitude);marker.setVisible(selected==null)
+        if(prev!=null&&age(prev)<10000L&&l.accuracy>prev.accuracy*2)return
+        fix=Location(l);marker.position=GeoPoint(l.latitude,l.longitude);marker.setVisible(selected==null)
         marker.rotation=if(l.hasBearing())-l.bearing else 0f
         if(follow&&selected==null){if(!centered){map.controller.setZoom(if(l.accuracy>500f)13.0 else 16.0);centered=true};map.controller.setCenter(marker.position)}
         map.invalidate()
@@ -414,9 +414,21 @@ class DriveActivity:Activity(),LocationListener{
     }
     private fun update(){
         val p=Tracks.prefs(this)
-        val connected=st.connected();speed.text=Store.fmt(if(connected)st.n("speed") else null,0);range.text=Store.fmt(st.range(),0)
-        obd.text=if(connected)"● OBD2" else "○ OBD2";obd.setTextColor(if(connected)green()else muted())
+        val connected=st.connected() && System.currentTimeMillis()-(st.n("last")?:0.0)<4000.0
+        val obdSpeed=if(connected)st.n("speed")?.takeIf{it.isFinite()&&it in 0.0..250.0} else null
         val loc=freshFix();val fresh=loc!=null
+        val gpsSpeed=loc?.takeIf{
+            age(it) in 0L..5000L && it.accuracy<=35f &&
+            (it.provider==LocationManager.GPS_PROVIDER || it.provider=="fused") &&
+            it.hasSpeed() && it.speed.isFinite() && it.speed in 0f..69.4f
+        }?.speed?.toDouble()?.times(3.6)
+        speed.text=Store.fmt(obdSpeed?:gpsSpeed,0)
+        range.text=Store.fmt(st.range(),0)
+        obd.text=when{
+            connected&&obdSpeed!=null->"● OBD2"
+            connected->"● OBD2 · PID 010D —"
+            else->"○ OBD2"
+        };obd.setTextColor(if(connected)green()else muted())
         val satFix=fresh&&loc?.provider==LocationManager.GPS_PROVIDER
         status.text=if(satFix)"GPS ●" else "GPS "+usedSatellites+"/"+satelliteCount
         status.setTextColor(if(satFix)green()else muted())
