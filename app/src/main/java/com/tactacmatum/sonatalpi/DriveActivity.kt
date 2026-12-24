@@ -197,15 +197,17 @@ class DriveActivity:Activity(),LocationListener{
         line(media,controls,46);right.addView(media,LinearLayout.LayoutParams(-1,-2))
         if(land)right.addView(View(this),LinearLayout.LayoutParams(-1,0,1f))
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;background=bg(getColor(R.color.sonata_card),18);setPadding(dp(2),dp(4),dp(2),dp(4))}
-        val navIcons=listOf(R.drawable.nav_car,R.drawable.nav_service,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_settings,R.drawable.nav_map)
-        listOf("Авто","ТО","Газ","OBD2","Опції","Карта").forEachIndexed{i,title->
+        val navIcons=listOf(R.drawable.nav_car,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_service,R.drawable.nav_map,R.drawable.nav_settings)
+        val navTitles=listOf("Авто","Газ","OBD2","ТО","Мапа","Опції")
+        val destinations=listOf(0,2,3,1,-1,4)
+        navTitles.forEachIndexed{i,title->
             val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(3),0,dp(3))}
-            val tint=if(i==5)green()else muted()
+            val tint=if(i==4)green()else muted()
             item.addView(ImageView(this).apply{setImageResource(navIcons[i]);imageTintList=ColorStateList.valueOf(tint)},LinearLayout.LayoutParams(dp(21),dp(21)))
             item.addView(txt(title,10f,true,tint))
             item.setOnClickListener{
-                if(i==5)return@setOnClickListener
-                startActivity(Intent(this@DriveActivity,MainActivity::class.java).putExtra("start_tab",i))
+                if(i==4)return@setOnClickListener
+                startActivity(Intent(this@DriveActivity,MainActivity::class.java).putExtra("start_tab",destinations[i]))
                 finish()
             }
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))
