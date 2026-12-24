@@ -53,10 +53,12 @@ class MainActivity:Activity(){
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(4),0,dp(12))}
         scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;background=shape(ink(R.color.sonata_card),18);setPadding(dp(2),dp(5),dp(2),dp(5))}
-        val icons=listOf(R.drawable.nav_car,R.drawable.nav_service,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_settings,R.drawable.nav_map)
-        listOf("Авто","ТО","Газ","OBD2","Опції","Карта").forEachIndexed{i,s->
-            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(5),0,dp(5));setOnClickListener{if(i==5)startActivity(Intent(this@MainActivity,DriveActivity::class.java)) else show(i)}}
-            val tint=if(page==i)ink(R.color.sonata_green) else ink(R.color.sonata_muted)
+        val icons=listOf(R.drawable.nav_car,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_service,R.drawable.nav_map,R.drawable.nav_settings)
+        val labels=listOf("Авто","Газ","OBD2","ТО","Мапа","Опції")
+        val destinations=listOf(0,2,3,1,-1,4)
+        labels.forEachIndexed{i,s->
+            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(5),0,dp(5));setOnClickListener{if(i==4)startActivity(Intent(this@MainActivity,DriveActivity::class.java)) else show(destinations[i])}}
+            val tint=if((i==4&&page==5)||(i!=4&&page==destinations[i]))ink(R.color.sonata_green) else ink(R.color.sonata_muted)
             item.addView(ImageView(this).apply{setImageResource(icons[i]);imageTintList=ColorStateList.valueOf(tint);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(23),dp(23)))
             item.addView(textView(s,12f,tint,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(4),0,0)})
             nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))
@@ -141,7 +143,7 @@ class MainActivity:Activity(){
         val gpsSpeed=gpsPrefs.getString("home_gps_speed",null)?.toDoubleOrNull()?.takeIf{it.isFinite()&&it in 0.0..250.0&&System.currentTimeMillis()-gpsTime in 0L..5000L}
         set("homeSpeed",obdSpeed?:gpsSpeed,0)
         homeValues["homeSpeedUnit"]?.text=if(obdSpeed!=null)"км/год · OBD2" else if(gpsSpeed!=null)"км/год · GPS" else "км/год · немає даних"
-        updateHomeMusic()set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
+        updateHomeMusic();set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
         val speed=st.n("speed");val rate=st.n("rate")
         val hourly=speed!=null&&speed<3.0
         set("instant",if(st.connected()&&speed!=null&&rate!=null)if(hourly)rate else rate*100/speed else null,if(hourly)2 else 1)
