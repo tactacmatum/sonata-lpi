@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadata
+import android.media.session.PlaybackState
+import android.provider.Settings
 import android.content.res.ColorStateList
 import android.util.TypedValue
 import android.os.*
@@ -27,6 +30,7 @@ class MainActivity:Activity(){
     private var live:TextView?=null
     private val homeValues=mutableMapOf<String,TextView>()
     private var fuelBar:ProgressBar?=null
+    private var homeMusicCover:ImageView?=null
     private fun ink(id:Int)=getColor(id)
     private fun shape(color:Int,radius:Int=16)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
     private fun textView(s:String,size:Float,color:Int,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);includeFontPadding=false;if(bold)setTypeface(Typeface.DEFAULT,Typeface.BOLD)}
@@ -37,7 +41,7 @@ class MainActivity:Activity(){
         super.onCreate(b);window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);st=Store(this);st.refreshAverage();Store.channel(this)
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),11)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("maintenance",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<ReminderWorker>(12,TimeUnit.HOURS).build())
-        show(0)
+        show(intent.getIntExtra("start_tab",0).coerceIn(0,4))
     }
     override fun onResume(){super.onResume();handler.post(tick)}
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
@@ -109,7 +113,8 @@ class MainActivity:Activity(){
         head.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
         head.addView(ImageView(this).apply{setImageResource(R.drawable.hyundai_launcher);contentDescription="Hyundai"},LinearLayout.LayoutParams(dp(62),dp(62)))
         addPanel(head)
-        val od=panel();od.addView(textView("Загальний пробіг · км",14f,ink(R.color.sonata_muted),true));od.addView(value("odo",42f),LinearLayout.LayoutParams(-1,dp(50)));od.setOnClickListener{odoDialog()};addPanel(od)
+        addHomeMusic()
+        pair(metric("odo","Одометр","км"){odoDialog()},metric("homeSpeed","Швидкість","км/год"){show(3)})
         pair(metric("range","Запас ходу","км"){show(2)},metric("fuel","Залишок газу","л"){show(2)})
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressBackgroundTintList=ColorStateList.valueOf(ink(R.color.sonata_track));progressTintList=ColorStateList.valueOf(ink(R.color.sonata_green))}
         fuelBar=bar;body.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{bottomMargin=dp(10);marginStart=dp(4);marginEnd=dp(4)})
@@ -118,12 +123,25 @@ class MainActivity:Activity(){
         val diag=panel();diag.addView(textView("Діагностика двигуна",13f,ink(R.color.sonata_muted),true));diag.addView(textView("Не перевірено",19f,ink(R.color.sonata_muted),true).also{homeValues["errors"]=it}.apply{setPadding(0,dp(6),0,0)});diag.setOnClickListener{show(3);dtcJournal()};addPanel(diag)
         val due=panel();due.addView(textView("Наступне ТО",14f,ink(R.color.sonata_muted),true));due.addView(textView("Не задано",16f,ink(R.color.sonata_text)).also{homeValues["service"]=it}.apply{setPadding(0,dp(5),0,0)});due.addView(value("due",36f),LinearLayout.LayoutParams(-1,dp(44)));due.addView(textView("км",12f,ink(R.color.sonata_muted)));due.setOnClickListener{show(1)};addPanel(due)
         label("Паливо й запас ходу — оцінки. Поза з’єднанням показані останні дані.",12f)
-        button("Підключення OBD2"){show(3)}
+        val obdButton=textView("Підключення OBD2",16f,ink(R.color.sonata_green),true).apply{
+            gravity=Gravity.CENTER;minHeight=dp(50);setPadding(dp(16),dp(12),dp(16),dp(12))
+            background=GradientDrawable().apply{setColor(ink(R.color.sonata_card));cornerRadius=dp(14).toFloat();setStroke(dp(2),ink(R.color.sonata_green))}
+            isClickable=true;isFocusable=true;setOnClickListener{show(3)}
+        }
+        body.addView(obdButton,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         updateHome()
     }
     private fun updateHome(){
         fun set(k:String,v:Double?,d:Int=1){homeValues[k]?.text=fmt(v,d)}
-        set("odo",st.odo(),0);set("range",st.range(),0);set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
+        set("odo",st.odo(),0);set("range",st.range(),0)
+        val obdFresh=st.connected() && System.currentTimeMillis()-(st.n("last")?:0.0)<4000.0
+        val obdSpeed=if(obdFresh)st.n("speed")?.takeIf{it.isFinite()&&it in 0.0..250.0}else null
+        val gpsPrefs=getSharedPreferences("sonata",MODE_PRIVATE)
+        val gpsTime=gpsPrefs.getLong("home_gps_time",0L)
+        val gpsSpeed=gpsPrefs.getString("home_gps_speed",null)?.toDoubleOrNull()?.takeIf{it.isFinite()&&it in 0.0..250.0&&System.currentTimeMillis()-gpsTime in 0L..5000L}
+        set("homeSpeed",obdSpeed?:gpsSpeed,0)
+        homeValues["homeSpeedUnit"]?.text=if(obdSpeed!=null)"км/год · OBD2" else if(gpsSpeed!=null)"км/год · GPS" else "км/год · немає даних"
+        updateHomeMusic()set("fuel",st.fuel());set("avg",st.avg());set("temp",st.n("temp"),0);set("volts",st.n("volts"))
         val speed=st.n("speed");val rate=st.n("rate")
         val hourly=speed!=null&&speed<3.0
         set("instant",if(st.connected()&&speed!=null&&rate!=null)if(hourly)rate else rate*100/speed else null,if(hourly)2 else 1)
@@ -139,6 +157,71 @@ class MainActivity:Activity(){
         val next=st.nextServices().filter{st.kmLeft(it)!=null}.minByOrNull{st.kmLeft(it)?:Double.MAX_VALUE}
         homeValues["service"]?.text=next?.optString("name")?:"Не задано"
         homeValues["due"]?.setTextColor(if(due!=null&&due<=0)ink(R.color.sonata_red) else if(due!=null&&due<1000)ink(R.color.sonata_amber) else ink(R.color.sonata_text))
+    }
+    private fun addHomeMusic(){
+        val card=panel()
+        val top=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        val cover=ImageView(this).apply{
+            scaleType=ImageView.ScaleType.CENTER_CROP;contentDescription="Обкладинка YouTube Music"
+            background=GradientDrawable().apply{setColor(ink(R.color.sonata_green));cornerRadius=dp(10).toFloat()}
+            setImageResource(android.R.drawable.ic_media_play)
+        }
+        homeMusicCover=cover
+        top.addView(cover,LinearLayout.LayoutParams(dp(54),dp(54)))
+        val labels=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(10),0,0,0)}
+        labels.addView(textView("YouTube Music",15f,ink(R.color.sonata_text),true).also{homeValues["musicTitle"]=it})
+        labels.addView(textView("Немає активної композиції",12f,ink(R.color.sonata_muted)).also{homeValues["musicArtist"]=it}.apply{setPadding(0,dp(4),0,0)})
+        top.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+        top.setOnClickListener{musicOptions()};cover.setOnClickListener{musicOptions()}
+        card.addView(top)
+        val controls=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;setPadding(0,dp(5),0,0)}
+        fun musicButton(label:String,action:()->Unit):TextView=textView(label,22f,ink(R.color.sonata_text),true).apply{
+            gravity=Gravity.CENTER;minHeight=dp(42);isClickable=true;isFocusable=true;setOnClickListener{action()}
+        }
+        controls.addView(musicButton("◀|"){musicControl(0)},LinearLayout.LayoutParams(0,-2,1f))
+        controls.addView(musicButton("▶"){musicControl(1)}.also{homeValues["musicPlay"]=it},LinearLayout.LayoutParams(0,-2,1f))
+        controls.addView(musicButton("|▶"){musicControl(2)},LinearLayout.LayoutParams(0,-2,1f))
+        card.addView(controls);addPanel(card)
+    }
+    private fun updateHomeMusic(){
+        val controller=MusicAccess.controller(this);val metadata=controller?.metadata
+        homeValues["musicTitle"]?.text=metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?:metadata?.description?.title?.toString()?:"YouTube Music"
+        homeValues["musicArtist"]?.text=metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?:metadata?.description?.subtitle?.toString()
+            ?:if(!MusicAccess.allowed(this))"Натисніть, щоб надати доступ" else if(controller==null)"Запустіть композицію" else "YouTube Music"
+        homeMusicCover?.setImageBitmap(metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?:metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)?:metadata?.description?.iconBitmap)
+        val playing=controller?.playbackState?.state==PlaybackState.STATE_PLAYING
+        homeValues["musicPlay"]?.text=if(playing)"Ⅱ" else "▶"
+    }
+    private fun musicControl(action:Int){
+        val controller=MusicAccess.controller(this)
+        if(controller==null){musicOptions();return}
+        try{
+            when(action){
+                0->controller.transportControls.skipToPrevious()
+                1->if(controller.playbackState?.state==PlaybackState.STATE_PLAYING)controller.transportControls.pause() else controller.transportControls.play()
+                2->controller.transportControls.skipToNext()
+            }
+            handler.postDelayed({if(tab==0)updateHomeMusic()},250)
+        }catch(_:Exception){toast("Команда YouTube Music недоступна")}
+    }
+    private fun musicOptions(){
+        if(!MusicAccess.allowed(this)){
+            AlertDialog.Builder(this).setTitle("Доступ до YouTube Music")
+                .setMessage("Для назви треку, обкладинки та керування потрібен системний доступ до сповіщень Sonata LPI. Використовується лише медіасесія YouTube Music.")
+                .setNegativeButton("Скасувати",null)
+                .setPositiveButton("Надати доступ"){_,_->startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}.show()
+        }else{
+            MusicAccess.reconnect(this)
+            AlertDialog.Builder(this).setTitle("YouTube Music")
+                .setItems(arrayOf("Оновити підключення","Відкрити YouTube Music","Дозволи медіа")){_,i->when(i){
+                    0->{MusicAccess.reconnect(this);updateHomeMusic();if(MusicAccess.controller(this)==null)toast("Запустіть композицію в YouTube Music")}
+                    1->{val launch=packageManager.getLaunchIntentForPackage("com.google.android.apps.youtube.music");if(launch!=null)startActivity(launch)else toast("Встановіть YouTube Music")}
+                    2->startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }}.show()
+        }
     }
     private fun odoDialog()=edit("Поточний одометр",listOf("Пробіг (км)" to (st.odo()?.toString()?:""))){v->val x=num(v[0]);if(x==null)false else{st.number("odo",x);true}}
     private fun maintenance(){
