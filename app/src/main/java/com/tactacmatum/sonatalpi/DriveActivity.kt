@@ -196,7 +196,21 @@ class DriveActivity:Activity(),LocationListener{
         slot(controls,act("☷","Медіасесія YouTube Music"){musicOptions()}.apply{textSize=21f})
         line(media,controls,46);right.addView(media,LinearLayout.LayoutParams(-1,-2))
         if(land)right.addView(View(this),LinearLayout.LayoutParams(-1,0,1f))
-        val nav=row();slot(nav,act("▧ Навігація","Пункт призначення"){destination(false)}.apply{setTextColor(green())});slot(nav,act("Waze ↗","Відкрити Waze"){destination(true)});slot(nav,act("Авто","Повернутися до авто"){finish()});line(root,nav,44)
+        val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;background=bg(getColor(R.color.sonata_card),18);setPadding(dp(2),dp(4),dp(2),dp(4))}
+        val navIcons=listOf(R.drawable.nav_car,R.drawable.nav_service,R.drawable.nav_fuel,R.drawable.nav_obd,R.drawable.nav_settings,R.drawable.nav_map)
+        listOf("Авто","ТО","Газ","OBD2","Опції","Карта").forEachIndexed{i,title->
+            val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isClickable=true;isFocusable=true;setPadding(0,dp(3),0,dp(3))}
+            val tint=if(i==5)green()else muted()
+            item.addView(ImageView(this).apply{setImageResource(navIcons[i]);imageTintList=ColorStateList.valueOf(tint)},LinearLayout.LayoutParams(dp(21),dp(21)))
+            item.addView(txt(title,10f,true,tint))
+            item.setOnClickListener{
+                if(i==5)return@setOnClickListener
+                startActivity(Intent(this@DriveActivity,MainActivity::class.java).putExtra("start_tab",i))
+                finish()
+            }
+            nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        line(root,nav,54)
         requestGps()
     }
     private fun locationIcon():android.graphics.drawable.BitmapDrawable{
@@ -372,6 +386,10 @@ class DriveActivity:Activity(),LocationListener{
         }
     }
     override fun onLocationChanged(l:Location){
+        if(l.hasSpeed()&&l.accuracy<=35f&&l.speed.isFinite()&&l.speed in 0f..69.4f){
+            getSharedPreferences("sonata",MODE_PRIVATE).edit().putString("home_gps_speed",(l.speed*3.6f).toString()).putLong("home_gps_time",System.currentTimeMillis()).apply()
+        }
+
         val validation=LocationGuard.validate(l,fix,maxAccuracyMetres=100f)
         if(!validation.accepted)return
         val prev=freshFix()
